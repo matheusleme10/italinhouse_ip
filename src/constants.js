@@ -30,6 +30,7 @@ export const ADMIN_TABS = [
   { id: 'access', label: 'Gestão', icon: 'access' },
   { id: 'notify', label: 'Avisos',     icon: 'alert'  },
   { id: 'update', label: 'Atualizar Dados', icon: 'upload' },
+  { id: 'ifood', label: 'API iFood', icon: 'network' },
 ];
 
 export const FRANCHISE_TABS = [

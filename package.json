@@ -11,7 +11,8 @@
     "test": "python -m pytest -q",
     "validate:data": "node scripts/validar_dados.mjs",
     "validate:forneria": "node scripts/validar_forneria.mjs",
-    "validate:filters": "node scripts/validar_filtros.mjs"
+    "validate:filters": "node scripts/validar_filtros.mjs",
+    "test:js": "node --test \"tests/js/*.test.mjs\""
   },
   "dependencies": {
     "@vercel/blob": "^2.6.1",

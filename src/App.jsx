@@ -40,11 +40,12 @@ import { buildAlertCatalogOptions } from './utils/alert-ignores.js';
 
 const AdminPage = lazy(() => import('./pages/AdminPage.jsx').then((module) => ({ default: module.AdminPage })));
 const AutomatedNotificationPage = lazy(() => import('./pages/AutomatedNotificationPage.jsx').then((module) => ({ default: module.AutomatedNotificationPage })));
+const IFoodOfficialPage = lazy(() => import('./pages/IFoodOfficialPage.jsx').then((module) => ({ default: module.IFoodOfficialPage })));
 const UserManagementPage = lazy(() => import('./pages/UserManagementPage.jsx').then((module) => ({ default: module.UserManagementPage })));
 const ManagementPage = lazy(() => import('./pages/ManagementPage.jsx').then((module) => ({ default: module.ManagementPage })));
 
 // Abas que não usam os filtros de período/turno.
-const NON_ANALYSIS_TABS = ['notify', 'update', 'access', 'users'];
+const NON_ANALYSIS_TABS = ['notify', 'update', 'access', 'users', 'ifood'];
 
 function summarizeUnits(entries, effectiveTo, effectiveShift) {
   const range = new Map();
@@ -698,6 +699,7 @@ export function App() {
               catalogOptions: alertIgnoreCatalogOptions, create: alertIgnores.create, restore: alertIgnores.restore,
             }} />
           )}
+          {tab === 'ifood' && isAdmin && <IFoodOfficialPage />}
           {tab === 'users' && auth.v2 && v2Me?.canManageUsers && <UserManagementPage me={v2Me} />}
           {tab === 'feedback' && !isAdmin && <FranchiseFeedbackPage />}
           {tab === 'update' && isAdmin && (

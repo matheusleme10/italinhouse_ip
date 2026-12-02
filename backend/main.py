@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field, ValidationError
 from . import catalog_chunks
 from .catalog import items_to_csv, normalize_categories
 from .ifood_client import IFoodAPIError, IFoodClient
+from .ifood_api import routes as ifood_official_routes, runtime as ifood_official_runtime
 
 # Login individual (v2): atrás de feature flag (AUTH_V2_ENABLED, desligada por padrão). Se a dependência opcional
 # (argon2-cffi) faltar, o v2 fica indisponível e o login legado segue funcionando sem alteração.
@@ -146,7 +147,10 @@ async def _blob_result_bytes(result) -> bytes | None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.ifood = IFoodClient()
-    yield
+    try:
+        yield
+    finally:
+        await ifood_official_runtime.shutdown()
 
 
 app = FastAPI(
@@ -2820,6 +2824,15 @@ def _auth_v2_mailer(to: str, subject: str, body: str) -> bool:
 
 if auth_v2_http is not None:
     auth_v2_http.set_mailer(_auth_v2_mailer)
+
+
+def _require_admin_session(request: Request) -> None:
+    if require_session(request) != "admin":
+        raise HTTPException(status_code=403, detail="Apenas administradores podem consultar o iFood.")
+
+
+# Integração OFICIAL do iFood (somente leitura, administradores). Registrada antes do catch-all do frontend.
+app.include_router(ifood_official_routes.build_router(_require_admin_session))
 
 
 @app.get("/{path:path}", include_in_schema=False)

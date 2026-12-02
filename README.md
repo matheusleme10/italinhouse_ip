@@ -179,6 +179,18 @@ mesmo layout (`CSV_HEADERS`) já consumido pelo portal, servindo de base para um
 automação (n8n, cron, etc.) sem substituir o upload manual do XLSX, que continua
 funcionando.
 
+### Integração oficial (somente leitura) — `backend/ifood_api`
+
+Serviço dedicado (OAuth2 `client_credentials`, token reaproveitado até expirar, retries com backoff, 429 com
+`Retry-After`, logs sem segredos). Rotas administrativas `GET /api/ifood/official/{status,auth-check,merchants,
+merchants/{id},merchants/{id}/catalogs,merchants/{id}/catalog}`. Não grava no iFood nem no banco, e **não substitui**
+a fonte atual (PostgreSQL → Blob). Validação com a loja de teste, na sua máquina:
+
+```powershell
+python scripts/validar_ifood_oficial.py            # token + lojas + catálogo normalizado
+python scripts/validar_ifood_oficial.py --shape    # estrutura (chaves/tipos) das respostas reais
+```
+
 ## 8. Testes
 
 ```powershell
