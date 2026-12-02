@@ -31,6 +31,8 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from . import catalog_chunks
+from . import hosting
+from . import storage as object_storage
 from .catalog import items_to_csv, normalize_categories
 from .ifood_client import IFoodAPIError, IFoodClient
 from .ifood_api import routes as ifood_official_routes, runtime as ifood_official_runtime
@@ -81,20 +83,7 @@ load_dotenv(ROOT / ".env")
 load_dotenv(ROOT / ".env.local", override=True)
 
 
-def _resolve_blob_token() -> tuple[str, str]:
-    """Retorna o token do Vercel Blob, mesmo que a integracao tenha criado a
-    variavel com um prefixo customizado (ex: BLOB_READ_WRITE_TOKEN_READ_WRITE_TOKEN
-    em vez do nome padrao BLOB_READ_WRITE_TOKEN)."""
-    direct = os.getenv("BLOB_READ_WRITE_TOKEN", "").strip()
-    if direct:
-        return direct, "BLOB_READ_WRITE_TOKEN"
-    for key, value in os.environ.items():
-        if key.endswith("_READ_WRITE_TOKEN") and value.strip():
-            return value.strip(), "integration-prefixed"
-    return "", "missing"
-
-
-BLOB_TOKEN, BLOB_TOKEN_SOURCE = _resolve_blob_token()
+BLOB_TOKEN, BLOB_TOKEN_SOURCE = object_storage.resolve_blob_token()
 CURRENT_PAYLOAD_CACHE_TTL_SECONDS = 60
 _CURRENT_PAYLOAD_CACHE: dict | None = None
 _CURRENT_PAYLOAD_CACHE_AT = 0.0
@@ -119,8 +108,15 @@ class CloudStorageError(RuntimeError):
     pass
 
 
-def _is_vercel_runtime() -> bool:
-    return bool(os.getenv("VERCEL", "").strip())
+def _is_ephemeral_runtime() -> bool:
+    """Sem disco persistente (serverless/contêiner): não cair no fallback de arquivo local."""
+    return hosting.is_ephemeral_runtime()
+
+
+def _object_store() -> object_storage.ObjectStorage:
+    """Provedor de objetos (hoje, Vercel Blob; trocável por STORAGE_BACKEND — ver backend/storage.py).
+    Chamar só quando há armazenamento configurado (`if BLOB_TOKEN:`)."""
+    return object_storage.create_storage(BLOB_TOKEN)
 
 
 def _report_blob_error(operation: str, error: Exception) -> None:
@@ -129,19 +125,6 @@ def _report_blob_error(operation: str, error: Exception) -> None:
         "operation": operation,
         "errorType": type(error).__name__,
     }))
-
-
-async def _blob_result_bytes(result) -> bytes | None:
-    """Extrai o corpo nas versões atuais e anteriores do SDK do Vercel Blob."""
-    if result is None or getattr(result, "status_code", 0) != 200:
-        return None
-    content = getattr(result, "content", None)
-    if isinstance(content, bytes):
-        return content
-    stream = getattr(result, "stream", None)
-    if stream is None:
-        return None
-    return b"".join([chunk async for chunk in stream])
 
 
 @asynccontextmanager
@@ -468,19 +451,9 @@ def _access_event(request: Request, identity: dict, action: str, **details) -> d
 async def _save_access_event(event: dict) -> None:
     serialized = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
         reverse_timestamp = 9_999_999_999_999 - int(time.time() * 1000)
         path = f"{ACCESS_LOG_PREFIX}{reverse_timestamp:013d}-{event['id']}.json"
-        async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-            await blob_client.put(
-                path,
-                serialized,
-                access="private",
-                content_type="application/json",
-                overwrite=True,
-                cache_control_max_age=0,
-            )
+        await _object_store().put(path, serialized, content_type="application/json", cache_max_age=0)
         return
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with ACCESS_LOG_PATH.open("a", encoding="utf-8") as file:
@@ -499,23 +472,15 @@ async def _record_access_event(event: dict) -> bool:
 
 async def _read_access_events(limit: int = 250) -> list[dict]:
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
-        async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-            listing = await blob_client.list_objects(prefix=ACCESS_LOG_PREFIX, limit=limit)
-            semaphore = asyncio.Semaphore(12)
-
-            async def read_event(item) -> dict | None:
-                async with semaphore:
-                    result = await blob_client.get(item.pathname, access="private")
-                    raw = await _blob_result_bytes(result)
-                    try:
-                        return json.loads(raw.decode("utf-8")) if raw else None
-                    except (UnicodeError, json.JSONDecodeError):
-                        return None
-
-            events = await asyncio.gather(*(read_event(item) for item in listing.blobs))
-            return sorted((event for event in events if event), key=lambda entry: entry["accessedAt"], reverse=True)
+        store = _object_store()
+        paths = await store.list_paths(ACCESS_LOG_PREFIX, limit=limit)
+        events: list[dict | None] = []
+        for raw in await store.get_many(paths, concurrency=12):
+            try:
+                events.append(json.loads(raw.decode("utf-8")) if raw else None)
+            except (UnicodeError, json.JSONDecodeError):
+                events.append(None)
+        return sorted((event for event in events if event), key=lambda entry: entry["accessedAt"], reverse=True)
     if not ACCESS_LOG_PATH.exists():
         return []
     events = []
@@ -543,14 +508,9 @@ def _normalize_domains(domains: list[str]) -> list[str]:
 async def read_access_settings() -> dict:
     defaults = {"allowedDomains": ["italinhouse.com"]}
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient, BlobNotFoundError
         try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                result = await blob_client.get(ACCESS_SETTINGS_BLOB_PATH, access="private")
-                raw = await _blob_result_bytes(result)
-                return {**defaults, **(json.loads(raw.decode("utf-8")) if raw else {})}
-        except BlobNotFoundError:
-            return defaults
+            raw = await _object_store().get(ACCESS_SETTINGS_BLOB_PATH)
+            return {**defaults, **(json.loads(raw.decode("utf-8")) if raw else {})}
         except Exception as error:
             _report_blob_error("access-settings-read", error)
             return defaults
@@ -562,12 +522,7 @@ async def read_access_settings() -> dict:
 async def write_access_settings(settings: dict) -> None:
     serialized = json.dumps(settings, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-        async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-            await blob_client.put(
-                ACCESS_SETTINGS_BLOB_PATH, serialized, access="private",
-                content_type="application/json", overwrite=True, cache_control_max_age=0,
-            )
+        await _object_store().put(ACCESS_SETTINGS_BLOB_PATH, serialized, content_type="application/json", cache_max_age=0)
         return
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     ACCESS_SETTINGS_PATH.write_bytes(serialized)
@@ -575,16 +530,14 @@ async def write_access_settings(settings: dict) -> None:
 
 async def delete_access_events() -> int:
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
+        store = _object_store()
         deleted = 0
-        async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-            while True:
-                listing = await blob_client.list_objects(prefix=ACCESS_LOG_PREFIX, limit=1000)
-                paths = [item.pathname for item in listing.blobs]
-                if not paths:
-                    break
-                await blob_client.delete(paths)
-                deleted += len(paths)
+        while True:
+            paths = await store.list_paths(ACCESS_LOG_PREFIX, limit=1000)
+            if not paths:
+                break
+            await store.delete(paths)
+            deleted += len(paths)
         return deleted
     if not ACCESS_LOG_PATH.exists():
         return 0
@@ -768,22 +721,16 @@ async def read_current_payload() -> dict | None:
     if BLOB_TOKEN and _CURRENT_PAYLOAD_CACHE is not None:
         if now - _CURRENT_PAYLOAD_CACHE_AT < CURRENT_PAYLOAD_CACHE_TTL_SECONDS:
             return _CURRENT_PAYLOAD_CACHE
-    elif not BLOB_TOKEN and not _is_vercel_runtime() and CURRENT_DATA.is_file():
+    elif not BLOB_TOKEN and not _is_ephemeral_runtime() and CURRENT_DATA.is_file():
         current_mtime_ns = CURRENT_DATA.stat().st_mtime_ns
         if _CURRENT_PAYLOAD_CACHE is not None and current_mtime_ns == _CURRENT_PAYLOAD_LOCAL_MTIME_NS:
             return _CURRENT_PAYLOAD_CACHE
 
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient, BlobNotFoundError
-
         try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                result = await blob_client.get(BLOB_PATH, access="private")
-                compressed = await _blob_result_bytes(result)
-                if compressed is None:
-                    return None
-        except BlobNotFoundError:
-            return None
+            compressed = await _object_store().get(BLOB_PATH)
+            if compressed is None:
+                return None
         except Exception as error:
             _report_blob_error("read", error)
             raise CloudStorageError(
@@ -795,7 +742,7 @@ async def read_current_payload() -> dict | None:
         _CURRENT_PAYLOAD_LOCAL_MTIME_NS = None
         return payload
 
-    if _is_vercel_runtime():
+    if _is_ephemeral_runtime():
         return None
 
     if not CURRENT_DATA.is_file():
@@ -815,18 +762,8 @@ async def write_current_payload(payload: dict) -> None:
         compresslevel=9,
     )
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
         try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                await blob_client.put(
-                    BLOB_PATH,
-                    compressed,
-                    access="private",
-                    content_type="application/gzip",
-                    overwrite=True,
-                    cache_control_max_age=60,
-                )
+            await _object_store().put(BLOB_PATH, compressed, content_type="application/gzip", cache_max_age=60)
         except Exception as error:
             _report_blob_error("write", error)
             raise CloudStorageError(
@@ -837,7 +774,7 @@ async def write_current_payload(payload: dict) -> None:
         _CURRENT_PAYLOAD_LOCAL_MTIME_NS = None
         return
 
-    if _is_vercel_runtime():
+    if _is_ephemeral_runtime():
         raise CloudStorageError(
             "Vercel Blob não configurado neste deployment. Conecte o Blob ao projeto e faça um redeploy sem cache."
         )
@@ -866,22 +803,16 @@ async def read_summary_payload() -> dict | None:
     if BLOB_TOKEN and _SUMMARY_CACHE is not None:
         if now - _SUMMARY_CACHE_AT < SUMMARY_CACHE_TTL_SECONDS:
             return _SUMMARY_CACHE
-    elif not BLOB_TOKEN and not _is_vercel_runtime() and SUMMARY_DATA.is_file():
+    elif not BLOB_TOKEN and not _is_ephemeral_runtime() and SUMMARY_DATA.is_file():
         current_mtime_ns = SUMMARY_DATA.stat().st_mtime_ns
         if _SUMMARY_CACHE is not None and current_mtime_ns == _SUMMARY_LOCAL_MTIME_NS:
             return _SUMMARY_CACHE
 
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient, BlobNotFoundError
-
         try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                result = await blob_client.get(SUMMARY_BLOB_PATH, access="private")
-                compressed = await _blob_result_bytes(result)
-                if compressed is None:
-                    return None
-        except BlobNotFoundError:
-            return None
+            compressed = await _object_store().get(SUMMARY_BLOB_PATH)
+            if compressed is None:
+                return None
         except Exception as error:
             _report_blob_error("read_summary", error)
             raise CloudStorageError(
@@ -893,7 +824,7 @@ async def read_summary_payload() -> dict | None:
         _SUMMARY_LOCAL_MTIME_NS = None
         return payload
 
-    if _is_vercel_runtime():
+    if _is_ephemeral_runtime():
         return None
 
     if not SUMMARY_DATA.is_file():
@@ -913,18 +844,8 @@ async def write_summary_payload(payload: dict) -> None:
         compresslevel=9,
     )
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
         try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                await blob_client.put(
-                    SUMMARY_BLOB_PATH,
-                    compressed,
-                    access="private",
-                    content_type="application/gzip",
-                    overwrite=True,
-                    cache_control_max_age=60,
-                )
+            await _object_store().put(SUMMARY_BLOB_PATH, compressed, content_type="application/gzip", cache_max_age=60)
         except Exception as error:
             _report_blob_error("write_summary", error)
             raise CloudStorageError(
@@ -935,7 +856,7 @@ async def write_summary_payload(payload: dict) -> None:
         _SUMMARY_LOCAL_MTIME_NS = None
         return
 
-    if _is_vercel_runtime():
+    if _is_ephemeral_runtime():
         raise CloudStorageError(
             "Vercel Blob não configurado neste deployment. Conecte o Blob ao projeto e faça um redeploy sem cache."
         )
@@ -964,16 +885,10 @@ async def read_catalog_chunk(period: str) -> dict | None:
         return cached[1]
 
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient, BlobNotFoundError
-
         try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                result = await blob_client.get(_chunk_blob_path(period), access="private")
-                compressed = await _blob_result_bytes(result)
-                if compressed is None:
-                    return None
-        except BlobNotFoundError:
-            return None
+            compressed = await _object_store().get(_chunk_blob_path(period))
+            if compressed is None:
+                return None
         except Exception as error:
             _report_blob_error("read_catalog_chunk", error)
             raise CloudStorageError(
@@ -983,7 +898,7 @@ async def read_catalog_chunk(period: str) -> dict | None:
         _CATALOG_CHUNK_CACHE[period] = (now, cube)
         return cube
 
-    if _is_vercel_runtime():
+    if _is_ephemeral_runtime():
         return None
 
     local_path = _chunk_local_path(period)
@@ -1001,18 +916,8 @@ async def write_catalog_chunk(period: str, cube: dict) -> None:
         compresslevel=9,
     )
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
         try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                await blob_client.put(
-                    _chunk_blob_path(period),
-                    compressed,
-                    access="private",
-                    content_type="application/gzip",
-                    overwrite=True,
-                    cache_control_max_age=300,
-                )
+            await _object_store().put(_chunk_blob_path(period), compressed, content_type="application/gzip", cache_max_age=300)
         except Exception as error:
             _report_blob_error("write_catalog_chunk", error)
             raise CloudStorageError(
@@ -1021,7 +926,7 @@ async def write_catalog_chunk(period: str, cube: dict) -> None:
         _CATALOG_CHUNK_CACHE[period] = (time.monotonic(), cube)
         return
 
-    if _is_vercel_runtime():
+    if _is_ephemeral_runtime():
         raise CloudStorageError(
             "Vercel Blob não configurado neste deployment. Conecte o Blob ao projeto e faça um redeploy sem cache."
         )
@@ -1040,17 +945,14 @@ async def delete_catalog_chunk(period: str) -> None:
     um chunk que já não existe não é erro."""
     _CATALOG_CHUNK_CACHE.pop(period, None)
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
         try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                await blob_client.delete(_chunk_blob_path(period))
+            await _object_store().delete(_chunk_blob_path(period))
         except Exception as error:
             _report_blob_error("delete_catalog_chunk", error)
             raise CloudStorageError(f"O Vercel Blob recusou apagar o bloco '{period}'.") from error
         return
 
-    if _is_vercel_runtime():
+    if _is_ephemeral_runtime():
         raise CloudStorageError(
             "Vercel Blob não configurado neste deployment. Conecte o Blob ao projeto e faça um redeploy sem cache."
         )
@@ -1346,15 +1248,8 @@ def _default_notification_settings() -> dict:
 async def read_notification_settings() -> dict:
     defaults = _default_notification_settings()
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient, BlobNotFoundError
-
-        try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                result = await blob_client.get(NOTIFICATION_SETTINGS_BLOB_PATH, access="private")
-                raw = await _blob_result_bytes(result)
-                if raw is None:
-                    return defaults
-        except BlobNotFoundError:
+        raw = await _object_store().get(NOTIFICATION_SETTINGS_BLOB_PATH)
+        if raw is None:
             # Primeiro uso: o arquivo de preferências ainda será criado pelo administrador.
             return defaults
         saved = json.loads(raw.decode("utf-8"))
@@ -1368,17 +1263,7 @@ async def read_notification_settings() -> dict:
 async def write_notification_settings(settings: dict) -> None:
     serialized = json.dumps(settings, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
-        async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-            await blob_client.put(
-                NOTIFICATION_SETTINGS_BLOB_PATH,
-                serialized,
-                access="private",
-                content_type="application/json",
-                overwrite=True,
-                cache_control_max_age=0,
-            )
+        await _object_store().put(NOTIFICATION_SETTINGS_BLOB_PATH, serialized, content_type="application/json", cache_max_age=0)
         return
 
     DATA_DIR.mkdir(exist_ok=True)
@@ -1394,15 +1279,8 @@ def _default_feedback_settings() -> dict:
 async def read_feedback_settings() -> dict:
     defaults = _default_feedback_settings()
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient, BlobNotFoundError
-
-        try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                result = await blob_client.get(FEEDBACK_SETTINGS_BLOB_PATH, access="private")
-                raw = await _blob_result_bytes(result)
-                if raw is None:
-                    return defaults
-        except BlobNotFoundError:
+        raw = await _object_store().get(FEEDBACK_SETTINGS_BLOB_PATH)
+        if raw is None:
             # Primeiro uso: o admin ainda não salvou o link da planilha.
             return defaults
         saved = json.loads(raw.decode("utf-8"))
@@ -1416,17 +1294,7 @@ async def read_feedback_settings() -> dict:
 async def write_feedback_settings(settings: dict) -> None:
     serialized = json.dumps(settings, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
-        async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-            await blob_client.put(
-                FEEDBACK_SETTINGS_BLOB_PATH,
-                serialized,
-                access="private",
-                content_type="application/json",
-                overwrite=True,
-                cache_control_max_age=0,
-            )
+        await _object_store().put(FEEDBACK_SETTINGS_BLOB_PATH, serialized, content_type="application/json", cache_max_age=0)
         return
 
     DATA_DIR.mkdir(exist_ok=True)
@@ -1445,15 +1313,8 @@ async def read_price_overrides() -> dict:
     principal de propósito: assim uma nova carga de XLSX pelo admin nunca
     apaga os ajustes que a franquia já fez."""
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient, BlobNotFoundError
-
-        try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                result = await blob_client.get(PRICE_OVERRIDES_BLOB_PATH, access="private")
-                raw = await _blob_result_bytes(result)
-                if raw is None:
-                    return {}
-        except BlobNotFoundError:
+        raw = await _object_store().get(PRICE_OVERRIDES_BLOB_PATH)
+        if raw is None:
             return {}
         return json.loads(raw.decode("utf-8"))
 
@@ -1465,17 +1326,7 @@ async def read_price_overrides() -> dict:
 async def write_price_overrides(overrides: dict) -> None:
     serialized = json.dumps(overrides, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
-        async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-            await blob_client.put(
-                PRICE_OVERRIDES_BLOB_PATH,
-                serialized,
-                access="private",
-                content_type="application/json",
-                overwrite=True,
-                cache_control_max_age=0,
-            )
+        await _object_store().put(PRICE_OVERRIDES_BLOB_PATH, serialized, content_type="application/json", cache_max_age=0)
         return
 
     DATA_DIR.mkdir(exist_ok=True)
@@ -1493,15 +1344,8 @@ async def read_alert_ignores() -> dict:
     toca nos dados de catalogo/preco/status — so guarda as regras que a
     AlertsPage usa para filtrar o que ela mesma agrega e exibe."""
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient, BlobNotFoundError
-
-        try:
-            async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-                result = await blob_client.get(ALERT_IGNORES_BLOB_PATH, access="private")
-                raw = await _blob_result_bytes(result)
-                if raw is None:
-                    return {}
-        except BlobNotFoundError:
+        raw = await _object_store().get(ALERT_IGNORES_BLOB_PATH)
+        if raw is None:
             return {}
         return json.loads(raw.decode("utf-8"))
 
@@ -1513,17 +1357,7 @@ async def read_alert_ignores() -> dict:
 async def write_alert_ignores(rules: dict) -> None:
     serialized = json.dumps(rules, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
-        async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-            await blob_client.put(
-                ALERT_IGNORES_BLOB_PATH,
-                serialized,
-                access="private",
-                content_type="application/json",
-                overwrite=True,
-                cache_control_max_age=0,
-            )
+        await _object_store().put(ALERT_IGNORES_BLOB_PATH, serialized, content_type="application/json", cache_max_age=0)
         return
 
     DATA_DIR.mkdir(exist_ok=True)
@@ -1711,7 +1545,7 @@ async def login_session(credentials: LoginRequest, request: Request, response: R
         _create_session(role),
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
-        secure=os.getenv("NODE_ENV") == "production" or bool(os.getenv("VERCEL")),
+        secure=hosting.secure_cookies(),
         samesite="strict",
         path="/",
     )
@@ -1773,7 +1607,7 @@ async def identify_franchise(action: FranchiseIdentityRequest, request: Request,
         _create_identity(name, email),
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
-        secure=os.getenv("NODE_ENV") == "production" or bool(os.getenv("VERCEL")),
+        secure=hosting.secure_cookies(),
         samesite="strict",
         path="/",
     )
@@ -1813,7 +1647,7 @@ async def register_franchise_context(action: FranchiseContextRequest, request: R
         _create_franchise_context(brand_id, store),
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
-        secure=os.getenv("NODE_ENV") == "production" or bool(os.getenv("VERCEL")),
+        secure=hosting.secure_cookies(),
         samesite="strict",
         path="/",
     )
@@ -2103,7 +1937,7 @@ async def unlock_potential(action: PotentialAccessRequest, request: Request, res
         _create_potential_access(),
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
-        secure=os.getenv("NODE_ENV") == "production" or bool(os.getenv("VERCEL")),
+        secure=hosting.secure_cookies(),
         samesite="strict",
         path="/",
     )
@@ -2604,10 +2438,7 @@ async def clear_saved_data(request: Request) -> dict:
     if require_session(request) != "admin":
         raise HTTPException(status_code=403, detail="Apenas administradores podem limpar a base.")
     if BLOB_TOKEN:
-        from vercel.blob import AsyncBlobClient
-
-        async with AsyncBlobClient(token=BLOB_TOKEN) as blob_client:
-            await blob_client.delete(BLOB_PATH)
+        await _object_store().delete(BLOB_PATH)
     if CURRENT_DATA.exists():
         CURRENT_DATA.unlink()
     return {"success": True}
@@ -2620,7 +2451,7 @@ async def health() -> dict:
         "runtime": "python",
         "blobConfigured": bool(BLOB_TOKEN),
         "blobTokenSource": BLOB_TOKEN_SOURCE,
-        "storageMode": "vercel-blob" if BLOB_TOKEN else ("unavailable" if _is_vercel_runtime() else "local-disk"),
+        "storageMode": "vercel-blob" if BLOB_TOKEN else ("unavailable" if _is_ephemeral_runtime() else "local-disk"),
     }
 
 

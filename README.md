@@ -104,6 +104,10 @@ Na Vercel:
 4. Confirme que `BLOB_READ_WRITE_TOKEN` foi criado pela integração.
 5. Faça um novo deploy após alterar variáveis.
 
+**Portabilidade:** a aplicação será migrada para a AWS no futuro. O acesso a objetos passa por
+`backend/storage.py` e a detecção de ambiente por `backend/hosting.py`; as dependências específicas da Vercel e o
+roteiro de migração estão em [`docs/PORTABILIDADE_AWS.md`](docs/PORTABILIDADE_AWS.md).
+
 ## 6. Avisar os franqueados automaticamente
 
 O backend pode enviar e-mail e WhatsApp automaticamente assim que o administrador

@@ -14,6 +14,7 @@ from .identity import RegistryConfig, StableUnitRegistry
 from .permissions import AuthzContext
 from .repository_pg import PostgresUnitRepository, PostgresUserRepository
 from .services.auth_service import AuthService
+from ..storage import resolve_blob_token
 from .state import AuditStore, BlobBackend, LocalFileBackend, StateSecurityStore
 from .tokens import SessionPolicy, TokenSigner
 
@@ -63,12 +64,7 @@ _LOCK = threading.Lock()
 
 
 def _state_backend(settings: AuthV2Settings):
-    token = os.getenv("BLOB_READ_WRITE_TOKEN", "").strip()
-    if not token:
-        for key, value in os.environ.items():
-            if key.endswith("_READ_WRITE_TOKEN") and value.strip():
-                token = value.strip()
-                break
+    token, _source = resolve_blob_token()          # mesma resolução do backend/storage.py (ponto único de configuração)
     if token:
         return BlobBackend(token)
     return LocalFileBackend(Path(__file__).resolve().parents[2] / "data" / "auth-v2")
