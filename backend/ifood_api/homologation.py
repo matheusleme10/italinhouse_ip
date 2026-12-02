@@ -12,12 +12,14 @@ Toda operação (inclusive as negadas) é auditada (`audit.py`). Nada aqui toca 
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
 from .. import hosting
 from . import catalog_model as model
+from . import propagation as prop
 from .api import ApiResult, IFoodApi
 from .audit import AuditTrail
 from .config import IFoodSettings
@@ -26,8 +28,9 @@ from .service import IFoodReader
 
 CATALOG = "/catalog/v2.0/merchants"
 MERCHANT = "/merchant/v1.0/merchants"
-VERIFY_BUDGET = 2.0                    # critério do iFood: preço/status refletidos em até 2 segundos
+VERIFY_BUDGET = 2.0                    # critério do iFood: preço/status refletidos em até 2 segundos (NÃO é ampliado em nenhum caso)
 VERIFY_INTERVAL = 0.4
+_HINT = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CONFIRM_HEADER = "X-Portal-Confirm-Write"
 SCENARIOS = ("item_not_found", "missing_fields", "invalid_price", "invalid_json", "duplicate_external_code")
 
@@ -153,23 +156,121 @@ class Homologation:
         mid = self.reader.ensure_allowed(merchant_id)
         return await self.api.get(f"{MERCHANT}/{self._seg(mid)}/opening-hours", label="/merchant/v1.0/merchants/{merchantId}/opening-hours")
 
-    async def _verify(self, mid: str, item_id: str, matches: Callable[[dict], bool]) -> dict:
-        """Confere no iFood (GET flat) se a alteração apareceu, repetindo por até 2 s (critério de sincronização)."""
-        started, attempts = self._clock(), 0
-        while True:
-            attempts += 1
+    @staticmethod
+    def _hints(data: Any) -> dict:
+        """Dicas opcionais da tela (`verify: {catalogId, itemId}`) usadas só para CONFERIR; nunca vão para o iFood."""
+        raw = data.get("verify") if isinstance(data, dict) else None
+        raw = raw if isinstance(raw, dict) else {}
+
+        def clean(value: Any) -> str | None:
+            text = str(value or "").strip()
+            return text if _HINT.fullmatch(text) else None
+        item_id = clean(raw.get("itemId"))
+        return {"catalogId": clean(raw.get("catalogId")), "itemId": item_id if item_id and model.is_uuid4(item_id) else None}
+
+    async def _catalog_scope(self, mid: str, catalog_id: str | None, requested: list[str]) -> dict:
+        """Contextos que o catálogo realmente tem. Leitura feita ANTES do PATCH, para não entrar no tempo de propagação."""
+        if not requested:
+            return {"known": None, "contexts": [], "catalogId": catalog_id}
+        try:
+            catalogs = await self.reader.list_catalogs(mid)
+        except IFoodError as error:
+            return {"known": False, "contexts": [], "catalogId": catalog_id, "reason": error.kind}
+        return prop.catalog_contexts(catalogs, catalog_id)
+
+    @staticmethod
+    def _accepted(op: dict) -> dict:
+        """Parte 1 da conferência: o iFood ACEITOU a requisição? (não diz nada sobre ela já estar refletida)."""
+        return {"ok": op.get("outcome") == "ok", "httpStatus": op.get("upstreamStatus"), "durationMs": op.get("durationMs")}
+
+    @staticmethod
+    def _entity_check(pick: Callable[[dict], Any], expected: list[dict], applicable: set[str] | None, *, label: str) -> Callable[[dict], dict]:
+        def check(flat: dict) -> dict:
+            entity = pick(flat)
+            if not isinstance(entity, dict):
+                return {"ok": False, "observed": None, "checks": [{"scope": label, "field": "presence", "expected": "present", "observed": "absent", "ok": False}]}
+            result = prop.evaluate(entity, expected, applicable)
+            notes = prop.notes_for_root_change(entity, expected, applicable) if result["ok"] else []
+            return {**result, "observed": prop.observe(entity), "notes": notes}
+        return check
+
+    async def _verify(self, mid: str, item_id: str, check: Callable[[dict], dict], *, accepted: dict | None = None,
+                      scope: dict | None = None, requested: list[str] | None = None) -> dict:
+        """Confere no iFood (GET items/{id}/flat) se a alteração apareceu, com o limite de homologação de 2 s (NÃO ampliado).
+
+        Mantém separados: (1) requisição aceita (`accepted`), (2) alteração confirmada por leitura posterior (`confirmed`),
+        (3) tempo de propagação (`propagationMs`, do fim do PATCH até a leitura que confirmou), (4) dentro/fora do limite
+        (`verdict`, `withinLimit`) e (5) contextos efetivamente aplicáveis ao catálogo (`contexts`). Cada leitura fica em
+        `attemptsLog` (só campos de preço/status; sem cabeçalhos nem credenciais).
+
+        Se a janela de 2 s termina sem confirmação, faz UMA leitura de diagnóstico fora da janela (`afterWindow`) só para
+        distinguir "propagou devagar" de "o valor não bate": ela nunca transforma o resultado em "dentro do limite"."""
+        path = f"{CATALOG}/{self._seg(mid)}/items/{self._seg(item_id)}/flat"
+        label = "/catalog/v2.0/merchants/{merchantId}/items/{itemId}/flat"
+        started = self._clock()
+        log: list[dict] = []
+        limit_ms = int(VERIFY_BUDGET * 1000)
+
+        def since(moment: float) -> int:
+            return round((self._clock() - moment) * 1000)
+
+        async def read(after_window: bool) -> tuple[dict | None, str | None]:
+            began = self._clock()
+            entry: dict[str, Any] = {"attempt": len(log) + 1, "startMs": round((began - started) * 1000), "afterWindow": after_window}
             try:
-                flat = await self.api.get(f"{CATALOG}/{self._seg(mid)}/items/{self._seg(item_id)}/flat",
-                                          label="/catalog/v2.0/merchants/{merchantId}/items/{itemId}/flat")
+                flat = await self.api.get(path, label=label)
             except IFoodError as error:
-                return {"matched": None, "attempts": attempts, "elapsedMs": int((self._clock() - started) * 1000),
-                        "error": error.kind, "withinBudget": False}
-            if isinstance(flat, dict) and matches(flat):
-                elapsed = self._clock() - started
-                return {"matched": True, "attempts": attempts, "elapsedMs": int(elapsed * 1000), "withinBudget": elapsed <= VERIFY_BUDGET}
-            if self._clock() - started + VERIFY_INTERVAL > VERIFY_BUDGET:
-                return {"matched": False, "attempts": attempts, "elapsedMs": int((self._clock() - started) * 1000), "withinBudget": False}
+                entry.update(atMs=since(started), readMs=since(began), ok=False, error=error.kind, httpStatus=error.upstream_status)
+                log.append(entry)
+                return None, error.kind
+            outcome = check(flat) if isinstance(flat, dict) else {"ok": False, "checks": [], "observed": None}
+            entry.update(atMs=since(started), readMs=since(began), ok=True, matched=outcome["ok"], observed=outcome.get("observed"), checks=outcome["checks"])
+            log.append(entry)
+            return outcome, None
+
+        applicable = set(scope["contexts"]) if scope and scope.get("known") else None
+        asked = list(requested or [])
+        contexts = {"requested": asked, "catalogKnown": (scope or {}).get("known"), "catalogContexts": (scope or {}).get("contexts", []),
+                    "catalogId": (scope or {}).get("catalogId"), "reason": (scope or {}).get("reason"),
+                    "checked": [c for c in asked if applicable is None or c in applicable],
+                    "notApplicable": [c for c in asked if applicable is not None and c not in applicable]}
+        base = {"accepted": accepted, "limitMs": limit_ms, "contexts": contexts}
+
+        final: dict | None = None
+        while True:
+            final, failure = await read(False)
+            if failure:
+                return {**base, "confirmed": None, "matched": None, "verdict": "unreadable", "error": failure, "withinLimit": False, "withinBudget": False,
+                        "propagationMs": None, "windowMs": since(started), "elapsedMs": since(started), "attempts": len(log), "readings": len(log),
+                        "lateRead": False, "checks": [], "differences": [], "notes": [], "attemptsLog": log}
+            if final["ok"] is not False or round(self._clock() - started, 6) + VERIFY_INTERVAL > VERIFY_BUDGET + 1e-6:
+                break
             await self._sleep(VERIFY_INTERVAL)
+        in_window = len(log)
+        late = False
+        if final["ok"] is False:
+            await self._sleep(VERIFY_INTERVAL)                                  # leitura de diagnóstico, já fora da janela
+            late_outcome, _ = await read(True)
+            late = True
+            if late_outcome is not None:
+                final = late_outcome
+        last = log[-1]
+        if final["ok"] is True:
+            within = last["atMs"] <= limit_ms
+            verdict, confirmed = ("confirmed_within_limit" if within else "confirmed_over_limit"), True
+        elif final["ok"] is None:
+            within, verdict, confirmed = False, "not_verifiable", None
+        else:
+            within, verdict, confirmed = False, "not_confirmed", False
+        failing = final.get("differences") or [f"{c['scope']}.{c['field']}" for c in final["checks"] if c.get("ok") is False]
+        return {**base, "confirmed": confirmed, "matched": confirmed, "verdict": verdict, "withinLimit": within, "withinBudget": within,
+                "propagationMs": last["atMs"] if confirmed else None, "windowMs": log[in_window - 1]["atMs"], "elapsedMs": since(started),
+                "attempts": in_window, "readings": len(log), "lateRead": late, "checks": final["checks"],
+                "differences": [] if confirmed else failing, "notes": final.get("notes") or [], "attemptsLog": log}
+
+    async def _finish_verification(self, op: dict, verification: dict) -> dict:
+        verification["auditPersisted"] = await self.audit.add_verification(op, verification)
+        return verification
 
     # ------------------------------------------------------------------ categorias
     async def create_category(self, ctx: WriteContext, merchant_id: str, catalog_id: str, data: Any) -> dict:
@@ -194,19 +295,22 @@ class Homologation:
     # ------------------------------------------------------------------ itens
     async def upsert_item(self, ctx: WriteContext, merchant_id: str, data: Any, *, action: str = "item.upsert") -> dict:
         mid, (payload, ids) = self._prepare(ctx, action, merchant_id, lambda _m: model.item_payload(data))
+        requested = [m["catalogContext"] for m in payload["item"].get("contextModifiers", [])]
+        scope = await self._catalog_scope(mid, self._hints(data)["catalogId"], requested)
         result, op = await self._send(ctx, mid, action=action, method="PUT", path=f"{CATALOG}/{mid}/items",
                                       label="/catalog/v2.0/merchants/{merchantId}/items", body=payload)
-        verification = await self._verify(mid, ids["itemId"], lambda flat: not diff_item(payload, flat))
-        if verification["matched"] is False:
-            verification["differences"] = diff_item(payload, (await self._safe_flat(mid, ids["itemId"])) or {})
-        return {"operation": op, "ids": ids, "sent": payload, "verification": verification}
+        verification = await self._verify(mid, ids["itemId"], self._item_check(payload, scope), accepted=self._accepted(op), scope=scope, requested=requested)
+        return {"operation": op, "ids": ids, "sent": payload, "verification": await self._finish_verification(op, verification)}
 
-    async def _safe_flat(self, mid: str, item_id: str) -> dict | None:
-        try:
-            return await self.api.get(f"{CATALOG}/{self._seg(mid)}/items/{self._seg(item_id)}/flat",
-                                      label="/catalog/v2.0/merchants/{merchantId}/items/{itemId}/flat")
-        except IFoodError:
-            return None
+    @staticmethod
+    def _item_check(payload: dict, scope: dict | None) -> Callable[[dict], dict]:
+        applicable = set(scope["contexts"]) if scope and scope.get("known") else None
+
+        def check(flat: dict) -> dict:
+            differences = diff_item(payload, flat, applicable)
+            return {"ok": not differences, "differences": differences, "observed": prop.observe(flat.get("item")),
+                    "checks": [{"scope": "item", "field": name, "ok": False} for name in differences]}
+        return check
 
     async def upsert_languages(self, ctx: WriteContext, merchant_id: str, data: Any) -> dict:
         mid, built = self._prepare(ctx, "item.languages", merchant_id, lambda _m: model.language_items(data))   # valida TUDO antes do 1º idioma
@@ -214,45 +318,57 @@ class Homologation:
         for payload, ids, locale in built:
             result, op = await self._send(ctx, mid, action=f"item.language.{locale}", method="PUT", path=f"{CATALOG}/{mid}/items",
                                           label="/catalog/v2.0/merchants/{merchantId}/items", body=payload)
-            verification = await self._verify(mid, ids["itemId"], lambda flat, payload=payload: not diff_item(payload, flat))
-            results.append({"locale": locale, "operation": op, "ids": ids, "sent": payload, "verification": verification})
+            verification = await self._verify(mid, ids["itemId"], self._item_check(payload, None), accepted=self._accepted(op))
+            results.append({"locale": locale, "operation": op, "ids": ids, "sent": payload, "verification": await self._finish_verification(op, verification)})
         return {"languages": results}
 
     async def set_item_price(self, ctx: WriteContext, merchant_id: str, item_id: str, data: Any) -> dict:
         mid, body = self._prepare(ctx, "item.price", merchant_id, lambda _m: model.item_price_body(item_id, data))
-        result, op = await self._send(ctx, mid, action="item.price", method="PATCH", path=f"{CATALOG}/{mid}/items/price",
-                                      label="/catalog/v2.0/merchants/{merchantId}/items/price", body=body)
-
-        def matches(flat: dict) -> bool:
-            item = flat.get("item") or {}
-            if "price" in body and _value(item.get("price")) != body["price"]["value"]:
-                return False
-            return all(_context_value(item, c["catalogContext"], "price") == c["value"] for c in body["priceByCatalog"])
-        return {"operation": op, "sent": body, "verification": await self._verify(mid, item_id, matches)}
+        return await self._patch_and_verify(ctx, mid, "item.price", "items/price", body, field="price", item_id=item_id,
+                                            pick=lambda flat: flat.get("item"), hints=self._hints(data), by_context="priceByCatalog")
 
     async def set_item_status(self, ctx: WriteContext, merchant_id: str, item_id: str, data: Any) -> dict:
         mid, body = self._prepare(ctx, "item.status", merchant_id, lambda _m: model.item_status_body(item_id, data))
-        result, op = await self._send(ctx, mid, action="item.status", method="PATCH", path=f"{CATALOG}/{mid}/items/status",
-                                      label="/catalog/v2.0/merchants/{merchantId}/items/status", body=body)
-
-        def matches(flat: dict) -> bool:
-            item = flat.get("item") or {}
-            if "status" in body and str(item.get("status", "")).upper() != body["status"]:
-                return False
-            return all(str(_context_value(item, c["catalogContext"], "status") or "").upper() == c["status"] for c in body["statusByCatalog"])
-        return {"operation": op, "sent": body, "verification": await self._verify(mid, item_id, matches)}
+        return await self._patch_and_verify(ctx, mid, "item.status", "items/status", body, field="status", item_id=item_id,
+                                            pick=lambda flat: flat.get("item"), hints=self._hints(data), by_context="statusByCatalog")
 
     async def set_option_price(self, ctx: WriteContext, merchant_id: str, option_id: str, data: Any) -> dict:
         mid, body = self._prepare(ctx, "option.price", merchant_id, lambda _m: model.option_price_body(option_id, data))
-        result, op = await self._send(ctx, mid, action="option.price", method="PATCH", path=f"{CATALOG}/{mid}/options/price",
-                                      label="/catalog/v2.0/merchants/{merchantId}/options/price", body=body)
-        return {"operation": op, "sent": body, "result": result.payload}
+        hints = self._hints(data)
+        return await self._patch_and_verify(ctx, mid, "option.price", "options/price", body, field="price", item_id=hints["itemId"],
+                                            pick=lambda flat: self._find_option(flat, option_id), hints=hints, by_context="priceByCatalog")
 
     async def set_option_status(self, ctx: WriteContext, merchant_id: str, option_id: str, data: Any) -> dict:
         mid, body = self._prepare(ctx, "option.status", merchant_id, lambda _m: model.option_status_body(option_id, data))
-        result, op = await self._send(ctx, mid, action="option.status", method="PATCH", path=f"{CATALOG}/{mid}/options/status",
-                                      label="/catalog/v2.0/merchants/{merchantId}/options/status", body=body)
-        return {"operation": op, "sent": body, "result": result.payload}
+        hints = self._hints(data)
+        return await self._patch_and_verify(ctx, mid, "option.status", "options/status", body, field="status", item_id=hints["itemId"],
+                                            pick=lambda flat: self._find_option(flat, option_id), hints=hints, by_context="statusByCatalog")
+
+    @staticmethod
+    def _find_option(flat: dict, option_id: str) -> dict | None:
+        return next((o for o in flat.get("options") or [] if isinstance(o, dict) and str(o.get("id")).lower() == str(option_id).lower()), None)
+
+    async def _patch_and_verify(self, ctx: WriteContext, mid: str, action: str, endpoint: str, body: dict, *, field: str, item_id: str | None,
+                                pick: Callable[[dict], Any], hints: dict, by_context: str) -> dict:
+        """PATCH de preço/status (item ou adicional) + conferência por leitura posterior do item (`GET items/{id}/flat`).
+
+        `item_id` é o item lido para conferir; adicional sem item informado é enviado normalmente, mas fica `not_verified`."""
+        requested = [str(entry["catalogContext"]) for entry in body.get(by_context) or []]
+        scope = await self._catalog_scope(mid, hints["catalogId"], requested)             # leitura, antes do PATCH
+        result, op = await self._send(ctx, mid, action=action, method="PATCH", path=f"{CATALOG}/{mid}/{endpoint}",
+                                      label=f"/catalog/v2.0/merchants/{{merchantId}}/{endpoint}", body=body)
+        out: dict[str, Any] = {"operation": op, "sent": body}
+        if not item_id:
+            out["verification"] = {"accepted": self._accepted(op), "verdict": "not_verified", "confirmed": None, "matched": None,
+                                   "reason": "item_not_informed", "withinLimit": False, "withinBudget": False, "limitMs": int(VERIFY_BUDGET * 1000),
+                                   "contexts": {"requested": requested}, "attemptsLog": []}
+            return out
+        applicable = set(scope["contexts"]) if scope.get("known") else None
+        label = "option" if action.startswith("option") else "item"
+        check = self._entity_check(pick, prop.expectations(body, field), applicable, label=label)
+        verification = await self._verify(mid, item_id, check, accepted=self._accepted(op), scope=scope, requested=requested)
+        out["verification"] = await self._finish_verification(op, verification)
+        return out
 
     async def batch_update(self, ctx: WriteContext, merchant_id: str, kind: str, data: Any) -> dict:
         if kind not in ("price", "status"):
@@ -343,15 +459,10 @@ def _value(price: Any) -> float | None:
     return None
 
 
-def _context_value(item: dict, context: str, field: str) -> Any:
-    for modifier in item.get("contextModifiers") or []:
-        if isinstance(modifier, dict) and modifier.get("catalogContext") == context:
-            return _value(modifier.get("price")) if field == "price" else modifier.get(field)
-    return None
+def diff_item(sent: dict, flat: dict, applicable: set[str] | None = None) -> list[str]:
+    """Campos enviados que NÃO aparecem iguais no que o iFood devolve (`[]` = tudo sincronizado).
 
-
-def diff_item(sent: dict, flat: dict) -> list[str]:
-    """Campos enviados que NÃO aparecem iguais no que o iFood devolve (`[]` = tudo sincronizado)."""
+    Contexto sem modificador herda a raiz (valor efetivo) e contexto fora do catálogo (`applicable`) não é cobrado."""
     if not isinstance(flat, dict) or not isinstance(flat.get("item"), dict):
         return ["item"]
     out: list[str] = []
@@ -370,9 +481,11 @@ def diff_item(sent: dict, flat: dict) -> list[str]:
             out.append(field)
     for modifier in sent_item.get("contextModifiers", []):
         ctx = modifier["catalogContext"]
-        if "price" in modifier and _context_value(item, ctx, "price") != modifier["price"]["value"]:
+        if applicable is not None and ctx not in applicable:
+            continue
+        if "price" in modifier and prop.resolve(item, "price", ctx)["value"] != modifier["price"]["value"]:
             out.append(f"contextModifiers.{ctx}.price")
-        if str(_context_value(item, ctx, "status") or "").upper() != modifier["status"]:
+        if prop.resolve(item, "status", ctx)["value"] != modifier["status"]:
             out.append(f"contextModifiers.{ctx}.status")
     groups = {str(g.get("id")): g for g in flat.get("optionGroups") or [] if isinstance(g, dict)}
     options = {str(o.get("id")): o for o in flat.get("options") or [] if isinstance(o, dict)}

@@ -3,8 +3,8 @@ import { formatPrice } from '../utils/ifood-official.js';
 import {
   CONTEXTS, GROUP_TYPES, LIMITS, LOCALES, PLACEHOLDER_UUID, SCENARIOS, WEEK_DAYS, batchState, batchTextFromItems, buildBatchBody, buildCategoryBody,
   buildInterruptionBody, buildItemBody, buildLanguagesBody, buildOpeningHoursBody, buildPriceBody, buildStatusBody, describeHandled,
-  emptyContexts, emptyGroup, emptyItemForm, emptyLanguages, exampleItemWithGroups, exampleLanguages, exampleSimpleItem, homologationApi,
-  localInputValue, openingHoursToText, summarizeFlat, verificationText,
+  catalogContexts, emptyContexts, emptyGroup, emptyItemForm, emptyLanguages, exampleItemWithGroups, exampleLanguages, exampleSimpleItem, homologationApi,
+  localInputValue, openingHoursToText, summarizeFlat, verificationRows, verificationText, verifyHint,
 } from '../utils/ifood-homologation.js';
 
 // Formulários da homologação do Catalog/Merchant. Todos só montam o corpo e chamam `ctx.ask(...)`: quem executa é o painel,
@@ -19,6 +19,26 @@ export function Counter({ value, max }) {
   return <small className={length > max ? 'ifo-over' : 'ifo-muted'}>{length}/{max} caracteres{length > max ? ' — acima do limite do iFood (o portal vai recusar)' : ''}</small>;
 }
 
+// Aceita · confirmada · tempo de propagação · limite · contextos — cada um na sua linha (nunca misturados numa frase só).
+export function VerificationBlock({ verification }) {
+  const rows = verificationRows(verification);
+  if (!rows.length) return null;
+  const log = verification.attemptsLog || [];
+  return (
+    <div className="ifo-verify">
+      <dl className="ifo-dl">
+        {rows.map((row) => <div key={row.label} className={`ifo-vrow ifo-vrow-${row.tone}`}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
+      </dl>
+      {log.length > 0 && (
+        <details>
+          <summary>Leituras de verificação ({log.length}) — resposta de cada tentativa</summary>
+          <pre className="ifo-pre">{JSON.stringify(log, null, 2)}</pre>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function ResultCard({ entry, children }) {
   if (!entry) return null;
   const handled = entry.ok && entry.kind.startsWith('tratado:');
@@ -31,7 +51,8 @@ export function ResultCard({ entry, children }) {
         {entry.upstreamStatus ? <code>iFood HTTP {entry.upstreamStatus}{entry.upstreamCode ? ` · ${entry.upstreamCode}` : ''}</code> : null}
         {entry.durationMs != null ? <small>{entry.durationMs} ms</small> : null}
       </header>
-      <p>{entry.message}</p>
+      <p>{entry.verification ? 'Requisição executada no iFood — veja abaixo a conferência por leitura posterior.' : entry.message}</p>
+      <VerificationBlock verification={entry.verification} />
       {entry.fields && <ul className="ifo-fields">{Object.entries(entry.fields).map(([field, text]) => <li key={field}><code>{field}</code> {text}</li>)}</ul>}
       {children}
       <details><summary>Ver o que foi enviado e a resposta</summary><pre className="ifo-pre">{JSON.stringify({ enviado: entry.request, resposta: entry.response }, null, 2)}</pre></details>
@@ -55,7 +76,7 @@ const optionChoices = (items, itemId) => {
   return pool.flatMap((i) => (i.optionGroups || []).flatMap((g) => (g.options || []).filter((o) => o.id).map((o) => ({ id: o.id, label: `${i.name || 'Item'} › ${g.name || 'Grupo'} › ${o.name || 'Opção'} — ${String(o.id).slice(0, 8)}` }))));
 };
 
-export function ContextGrid({ value, onChange, fields }) {
+export function ContextGrid({ value, onChange, fields, available = null }) {
   const set = (id, field, next) => onChange({ ...value, [id]: { ...value[id], [field]: next } });
   return (
     <fieldset className="ifo-contexts">
@@ -63,6 +84,7 @@ export function ContextGrid({ value, onChange, fields }) {
       {CONTEXTS.map(([id, label]) => (
         <div key={id} className="ifo-row">
           <strong>{label}</strong>
+          {available && !available.includes(id) && <small className="ifo-over" title={`Contextos do catálogo: ${available.join(', ')}`}>fora do catálogo — não é conferido</small>}
           {fields.includes('price') && <input className="ifo-input" inputMode="decimal" placeholder="Preço (ex.: 27,90)" aria-label={`Preço ${id}`} value={value[id]?.price || ''} onChange={(e) => set(id, 'price', e.target.value)} />}
           {fields.includes('status') && (
             <select className="ifo-select" aria-label={`Status ${id}`} value={value[id]?.status || ''} onChange={(e) => set(id, 'status', e.target.value)}>
@@ -237,7 +259,9 @@ export function ItemsTab({ ctx }) {
 
   const submit = (event) => {
     event.preventDefault();
-    const body = buildItemBody(form);
+    const built = buildItemBody(form);
+    const hint = built.contexts ? verifyHint({ catalogId: ctx.catalogId }) : null;
+    const body = hint ? { ...built, verify: hint } : built;
     ctx.ask({ formId: 'item', kind: 'item.upsert', title: form.groups.length ? `Criar item com ${form.groups.length} grupo(s) de adicionais` : 'Criar item simples',
       method: 'PUT', endpoint: '/items', preview: body, run: () => homologationApi.upsertItem(merchantId, body) });
   };
@@ -258,7 +282,7 @@ export function ItemsTab({ ctx }) {
           <Field label="Código externo (opcional)" hint="Deixe em branco para gerar um código único."><input className="ifo-input" value={form.externalCode} onChange={(e) => set({ externalCode: e.target.value })} /></Field>
         </div>
         <Field label="Descrição" wide><textarea className="ifo-input" rows={2} value={form.description} onChange={(e) => set({ description: e.target.value })} /><Counter value={form.description} max={LIMITS.description} /></Field>
-        <ContextGrid value={form.contexts} onChange={(contexts) => set({ contexts })} fields={['price', 'status']} />
+        <ContextGrid value={form.contexts} onChange={(contexts) => set({ contexts })} fields={['price', 'status']} available={catalogContexts(ctx.catalogs, ctx.catalogId)} />
         <GroupsEditor groups={form.groups} onChange={(groups) => set({ groups })} />
         {form.groups.length === 1 && <p className="ifo-muted">O cenário de homologação pede pelo menos dois grupos de adicionais, cada um com seus preços e limites de seleção.</p>}
         <Submit ctx={ctx}>Enviar item ao iFood…</Submit>
@@ -272,35 +296,38 @@ export function ItemsTab({ ctx }) {
 }
 
 // ------------------------------------------------------------------ preço e status (item e adicional)
-function PriceStatusBlock({ ctx, subject, idLabel, listId, choices, idValue, onId, priceApi, statusApi, formPrefix }) {
+function PriceStatusBlock({ ctx, subject, idLabel, listId, choices, idValue, onId, priceApi, statusApi, formPrefix, verifyItemId = '' }) {
   const [price, setPrice] = useState('');
   const [priceCtx, setPriceCtx] = useState(emptyContexts());
   const [statusCtx, setStatusCtx] = useState(emptyContexts());
+  const available = catalogContexts(ctx.catalogs, ctx.catalogId);
+  const verify = { catalogId: ctx.catalogId, itemId: formPrefix === 'option' ? verifyItemId : '' };   // só para o portal conferir depois
   const sendPrice = (event) => {
     event.preventDefault();
-    const body = buildPriceBody({ price, contexts: priceCtx });
+    const body = buildPriceBody({ price, contexts: priceCtx, verify });
     ctx.ask({ formId: `${formPrefix}-price`, title: `Alterar preço do ${subject}`, method: 'PATCH', endpoint: `/${formPrefix === 'item' ? 'items' : 'options'}/{id}/price`, preview: body,
       run: () => priceApi(ctx.merchantId, idValue, body) });
   };
   const sendStatus = (status) => {
-    const body = buildStatusBody({ status, contexts: statusCtx });
+    const body = buildStatusBody({ status, contexts: statusCtx, verify });
     const verb = status === 'UNAVAILABLE' ? 'Pausar' : status === 'AVAILABLE' ? 'Reativar' : 'Alterar contextos do';
     ctx.ask({ formId: `${formPrefix}-status`, title: `${verb} ${subject}`, method: 'PATCH', endpoint: `/${formPrefix === 'item' ? 'items' : 'options'}/{id}/status`, preview: body,
       run: () => statusApi(ctx.merchantId, idValue, body) });
   };
   return (
     <div className="ifo-two">
-      <IdPicker label={idLabel} listId={listId} items={choices} value={idValue} onChange={onId} />
+      <IdPicker label={idLabel} listId={listId} items={choices} value={idValue} onChange={onId}
+        hint={formPrefix === 'option' && !verifyItemId ? 'Escolha o item acima (ou um adicional da lista) para o portal conferir a alteração depois.' : undefined} />
       <form className="ifo-form" onSubmit={sendPrice}>
         <h3>Alterar preço</h3>
         <Field label="Preço geral (R$)"><input className="ifo-input" inputMode="decimal" placeholder="31,50" value={price} onChange={(e) => setPrice(e.target.value)} /></Field>
-        <ContextGrid value={priceCtx} onChange={setPriceCtx} fields={['price']} />
+        <ContextGrid value={priceCtx} onChange={setPriceCtx} fields={['price']} available={available} />
         <Submit ctx={ctx} disabled={!idValue}>Alterar preço…</Submit>
         <ResultCard entry={ctx.results[`${formPrefix}-price`]} />
       </form>
       <div className="ifo-form">
         <h3>Pausar / reativar</h3>
-        <ContextGrid value={statusCtx} onChange={setStatusCtx} fields={['status']} />
+        <ContextGrid value={statusCtx} onChange={setStatusCtx} fields={['status']} available={available} />
         <div className="ifo-row">
           <button type="button" className="ifo-primary" disabled={!ctx.canWrite || ctx.busy || !idValue} onClick={() => sendStatus('UNAVAILABLE')}>Pausar (geral)…</button>
           <button type="button" className="ifo-primary" disabled={!ctx.canWrite || ctx.busy || !idValue} onClick={() => sendStatus('AVAILABLE')}>Reativar (geral)…</button>
@@ -312,6 +339,8 @@ function PriceStatusBlock({ ctx, subject, idLabel, listId, choices, idValue, onI
   );
 }
 
+const ownerOf = (items, optionId) => items.find((i) => (i.optionGroups || []).some((g) => (g.options || []).some((o) => o.id === optionId)))?.id || '';
+
 export function PriceStatusTab({ ctx }) {
   const [itemId, setItemId] = useState('');
   const [optionId, setOptionId] = useState('');
@@ -322,7 +351,7 @@ export function PriceStatusTab({ ctx }) {
         priceApi={homologationApi.itemPrice} statusApi={homologationApi.itemStatus} formPrefix="item" />
       <h3>Adicional (opção de um grupo)</h3>
       <PriceStatusBlock ctx={ctx} subject="adicional" idLabel="Adicional" listId="ifo-option-list" choices={optionChoices(ctx.items, itemId)} idValue={optionId} onId={setOptionId}
-        priceApi={homologationApi.optionPrice} statusApi={homologationApi.optionStatus} formPrefix="option" />
+        priceApi={homologationApi.optionPrice} statusApi={homologationApi.optionStatus} formPrefix="option" verifyItemId={ownerOf(ctx.items, optionId) || itemId} />
       <ItemLookup ctx={ctx} presetId={itemId} />
     </div>
   );

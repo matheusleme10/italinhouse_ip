@@ -61,6 +61,17 @@ class AuditTrail:
         emit("ifood_write_audit", phase="finished", opId=record["opId"], actor=record["actor"], action=record["action"],
              merchantId=record["merchantId"], outcome=record.get("outcome"), upstreamStatus=record.get("upstreamStatus"),
              upstreamCode=record.get("upstreamCode"), durationMs=record.get("durationMs"))
+        return await self._persist(record)
+
+    async def add_verification(self, record: dict, verification: dict) -> bool:
+        """Anexa ao MESMO registro da operação o resultado da conferência por leitura posterior, com a resposta de cada leitura
+        (só campos de preço/status; nunca cabeçalhos nem credenciais). Regrava o objeto da operação (um objeto por operação)."""
+        emit("ifood_write_audit", phase="verified", opId=record["opId"], actor=record["actor"], action=record["action"],
+             merchantId=record["merchantId"], verdict=verification.get("verdict"), propagationMs=verification.get("propagationMs"),
+             windowMs=verification.get("windowMs"), attempts=verification.get("attempts"), readings=verification.get("readings"))
+        return await self._persist({**record, "verification": _trim(verification)})
+
+    async def _persist(self, record: dict) -> bool:
         store = self._store_factory() if self._store_factory else None
         if store is None:
             return False

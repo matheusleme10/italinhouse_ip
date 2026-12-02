@@ -76,11 +76,74 @@ test('mensagens de escrita separam portal x iFood e mostram código/HTTP', () =>
 test('cenário tratado e conferência de propagação em texto claro', () => {
   assert.match(h.describeHandled({ kind: 'not_found', httpStatus: 404, upstreamCode: 'NotFound', message: 'Item não encontrado' }), /HTTP 404, código NotFound: Item não encontrado/);
   assert.match(h.describeHandled({ kind: 'accepted', httpStatus: 200 }), /aceitou/);
-  assert.match(h.verificationText({ matched: true, elapsedMs: 800, attempts: 3, withinBudget: true }), /Confirmado no iFood em 800 ms .* dentro do limite de 2 s/);
-  assert.match(h.verificationText({ matched: true, elapsedMs: 2600, attempts: 6, withinBudget: false }), /FORA do limite/);
-  assert.match(h.verificationText({ matched: false, elapsedMs: 2000, attempts: 5, differences: ['price'] }), /NÃO refletiu.*price/);
+  // formato antigo (sem `verdict`) continua legível
+  assert.match(h.verificationText({ matched: true, elapsedMs: 800, attempts: 3, withinBudget: true }), /Confirmado por leitura posterior em 800 ms .* dentro do limite de 2 s/);
+  assert.match(h.verificationText({ matched: true, elapsedMs: 2600, attempts: 6, withinBudget: false }), /só aos 2600 ms — FORA do limite/);
+  assert.match(h.verificationText({ matched: false, elapsedMs: 1822, attempts: 5, differences: ['root.price'] }), /NÃO confirmado.*root\.price/);
   assert.match(h.verificationText({ matched: null, error: 'not_found' }), /Não foi possível conferir/);
   assert.equal(h.verificationText(null), '');
+});
+
+// Respostas de verificação no formato que o backend devolve (campos de `verification`).
+const ACCEPTED = { ok: true, httpStatus: 200, durationMs: 42 };
+const REPORTED_CONFIRMED = { accepted: ACCEPTED, verdict: 'confirmed_within_limit', confirmed: true, matched: true, withinLimit: true, limitMs: 2000, propagationMs: 310, windowMs: 310,
+  elapsedMs: 310, attempts: 1, readings: 1, lateRead: false, notes: [], differences: [], error: null,
+  contexts: { requested: ['DEFAULT', 'WHITELABEL', 'INDOOR'], catalogKnown: true, catalogContexts: ['DEFAULT'], checked: ['DEFAULT'], notApplicable: ['WHITELABEL', 'INDOOR'] },
+  attemptsLog: [{ attempt: 1, startMs: 0, atMs: 310, readMs: 310, afterWindow: false, ok: true, matched: true }] };
+const REPORTED_UNCONFIRMED = { accepted: ACCEPTED, verdict: 'not_confirmed', confirmed: false, matched: false, withinLimit: false, limitMs: 2000, propagationMs: null, windowMs: 1822,
+  elapsedMs: 2266, attempts: 5, readings: 6, lateRead: true, notes: [], differences: ['root.status'], error: null,
+  contexts: { requested: [], catalogKnown: null, catalogContexts: [], checked: [], notApplicable: [] }, attemptsLog: [] };
+
+test('conferência: 1822 ms nunca é chamado de "fora do limite" e cada fato tem a sua linha', () => {
+  const confirmed = h.verificationText(REPORTED_CONFIRMED);
+  assert.match(confirmed, /Requisição aceita pelo iFood \(HTTP 200, 42 ms\)\. Confirmado por leitura posterior em 310 ms \(1 leitura\(s\)\) — dentro do limite de 2 s\./);
+  assert.match(confirmed, /Contextos fora do catálogo \(não conferidos\): WHITELABEL, INDOOR\./);
+  const unconfirmed = h.verificationText(REPORTED_UNCONFIRMED);
+  assert.match(unconfirmed, /NÃO confirmado: em 5 leitura\(s\) ao longo de 1822 ms \(janela de 2 s\)/);
+  assert.ok(!/FORA do limite|fora do limite|ultrapass/i.test(unconfirmed), unconfirmed);                         // 1822 < 2000: não "passou" do limite
+  assert.match(unconfirmed, /Diferenças: root\.status\./); assert.match(unconfirmed, /leitura de diagnóstico, feita depois da janela, também não confirmou/);
+  const over = h.verificationText({ ...REPORTED_CONFIRMED, verdict: 'confirmed_over_limit', withinLimit: false, propagationMs: 2400 });
+  assert.match(over, /só aos 2400 ms — FORA do limite de 2 s/);
+  assert.match(h.verificationText({ accepted: ACCEPTED, verdict: 'not_verified', reason: 'item_not_informed' }), /Sem conferência por leitura: informe o item do adicional/);
+  assert.match(h.verificationText({ accepted: ACCEPTED, verdict: 'not_verifiable', contexts: { catalogContexts: ['DEFAULT'] } }), /Nada a conferir.*DEFAULT/);
+  assert.match(h.verificationText({ accepted: ACCEPTED, verdict: 'unreadable', error: 'not_found' }), /Requisição aceita.*Não foi possível conferir.*not_found/);
+  assert.match(h.verificationText({ ...REPORTED_CONFIRMED, notes: ['O contexto DEFAULT mantém status próprio (UNAVAILABLE) e não acompanhou a raiz (AVAILABLE).'] }), /DEFAULT mantém status próprio/);
+});
+
+test('conferência em linhas: aceita, confirmada, tempo, limite e contextos aplicáveis', () => {
+  const rows = Object.fromEntries(h.verificationRows(REPORTED_CONFIRMED).map((r) => [r.label, r]));
+  assert.deepEqual(Object.keys(rows), ['Requisição aceita pelo iFood', 'Alteração confirmada por leitura posterior', 'Tempo de propagação', 'Limite de homologação (2 s)', 'Contextos efetivamente aplicáveis']);
+  assert.match(rows['Requisição aceita pelo iFood'].value, /Sim — HTTP 200 em 42 ms/);
+  assert.equal(rows['Alteração confirmada por leitura posterior'].tone, 'ok');
+  assert.match(rows['Tempo de propagação'].value, /^310 ms \(do fim da requisição/);
+  assert.equal(rows['Limite de homologação (2 s)'].value, 'Atendido — confirmado dentro do limite');
+  assert.match(rows['Contextos efetivamente aplicáveis'].value, /contextos do catálogo: DEFAULT; fora do catálogo e não conferidos: WHITELABEL, INDOOR/);
+
+  const bad = Object.fromEntries(h.verificationRows(REPORTED_UNCONFIRMED).map((r) => [r.label, r]));
+  assert.match(bad['Alteração confirmada por leitura posterior'].value, /^Não — as leituras não mostraram/); assert.equal(bad['Alteração confirmada por leitura posterior'].tone, 'bad');
+  assert.equal(bad['Tempo de propagação'].value, 'Sem confirmação — janela observada: 1822 ms em 5 leitura(s)');
+  assert.equal(bad['Limite de homologação (2 s)'].value, 'NÃO atendido — sem confirmação dentro do limite');
+  assert.match(bad['Contextos efetivamente aplicáveis'].value, /só a raiz do item foi alterada/);
+
+  const late = Object.fromEntries(h.verificationRows({ ...REPORTED_CONFIRMED, verdict: 'confirmed_over_limit', propagationMs: 2400 }).map((r) => [r.label, r]));
+  assert.equal(late['Limite de homologação (2 s)'].value, 'NÃO atendido — confirmado só depois do limite'); assert.equal(late['Limite de homologação (2 s)'].tone, 'bad');
+  const unknown = h.verificationRows({ ...REPORTED_CONFIRMED, contexts: { requested: ['INDOOR'], catalogKnown: false, notApplicable: [] } }).at(-1);
+  assert.match(unknown.value, /não puderam ser lidos.*herança da raiz/);
+  assert.deepEqual(h.verificationRows(null), []);
+  assert.ok(!/accessToken|clientSecret|Bearer/i.test(JSON.stringify(h.verificationRows(REPORTED_UNCONFIRMED))));
+});
+
+test('dica de conferência e contextos do catálogo (nunca vão ao iFood: o servidor só as usa para conferir)', () => {
+  assert.equal(h.verifyHint({}), null); assert.equal(h.verifyHint({ catalogId: '', itemId: ' ' }), null);
+  assert.deepEqual(h.verifyHint({ catalogId: 'cat-1', itemId: ITEM }), { catalogId: 'cat-1', itemId: ITEM });
+  assert.deepEqual(h.buildStatusBody({ status: 'UNAVAILABLE', contexts: h.emptyContexts(), verify: { catalogId: 'cat-1' } }), { status: 'UNAVAILABLE', verify: { catalogId: 'cat-1' } });
+  assert.deepEqual(h.buildPriceBody({ price: '9', contexts: h.emptyContexts(), verify: { catalogId: 'cat-1', itemId: ITEM } }), { price: '9', verify: { catalogId: 'cat-1', itemId: ITEM } });
+  const catalogs = [{ catalogId: 'a', context: ['DEFAULT'] }, { catalogId: 'b', context: ['INDOOR', 'WHITELABEL'] }, { catalogId: 'c', catalogContext: 'default' }];
+  assert.deepEqual(h.catalogContexts(catalogs, 'b'), ['INDOOR', 'WHITELABEL']);
+  assert.deepEqual(h.catalogContexts(catalogs, 'a'), ['DEFAULT']);
+  assert.deepEqual(h.catalogContexts(catalogs, ''), ['DEFAULT', 'INDOOR', 'WHITELABEL']);
+  assert.equal(h.catalogContexts([], 'a'), null); assert.equal(h.catalogContexts(undefined, ''), null); assert.equal(h.catalogContexts([{ catalogId: 'z' }], 'z'), null);
+  for (const verdict of ['confirmed_within_limit', 'confirmed_over_limit', 'not_confirmed', 'not_verifiable', 'not_verified', 'unreadable']) assert.ok(h.VERDICT_LABEL[verdict], verdict);
 });
 
 // ------------------------------------------------------------------ corpos
@@ -217,7 +280,7 @@ test('registro de operações: data/hora do computador, resultado e nenhum segre
   const ok = h.makeLogEntry({ title: 'Criar categoria', preview: { name: 'X' }, now, timeZone: 'America/Sao_Paulo',
     result: { ok: true, status: 200, data: { operation: { opId: 'op1', upstreamStatus: 201, durationMs: 120 }, verification: { matched: true, elapsedMs: 400, attempts: 2, withinBudget: true }, sent: {} } } });
   assert.deepEqual([ok.ok, ok.at, ok.upstreamStatus, ok.durationMs, ok.opId, ok.kind], [true, '02/12/2026 14:31:05', 201, 120, 'op1', 'ok']);
-  assert.match(ok.message, /Confirmado no iFood em 400 ms/);
+  assert.match(ok.message, /Confirmado por leitura posterior em 400 ms/);
   const handled = h.makeLogEntry({ title: 'Cenário', now, result: { ok: true, status: 200, data: { handled: { kind: 'not_found', httpStatus: 404, upstreamCode: 'NotFound', message: 'x' }, operation: { upstreamStatus: 404 } } } });
   assert.equal(handled.kind, 'tratado:not_found'); assert.match(handled.message, /HTTP 404/);
   const bad = h.makeLogEntry({ title: 'Preço', now, result: { ok: false, status: 422, data: { detail: { code: 'validation', message: 'm', fields: { price: 'Informe o preço.' }, operation: { opId: 'op2' } } } } });
@@ -287,6 +350,20 @@ test('formulários: botões de escrita ficam desabilitados sem permissão e habi
   const merchant = render(forms.MerchantTab, open);
   assert.match(merchant, /SUBSTITUI todos os horários/); assert.match(merchant, /Criar interrupção/); assert.match(merchant, /7 dias/);
 
+  // contextos do catálogo: só DEFAULT -> WHITELABEL e INDOOR avisam "fora do catálogo" em cada grade de contexto
+  const oneContext = { ctx: { ...open.ctx, catalogs: [{ catalogId: 'cat-1', context: ['DEFAULT'] }] } };
+  const warned = render(forms.PriceStatusTab, oneContext);
+  assert.equal((warned.match(/fora do catálogo — não é conferido/g) || []).length, 8);                           // 2 contextos x 4 grades (preço/status de item e de adicional)
+  assert.equal((render(forms.PriceStatusTab, { ctx: { ...open.ctx, catalogs: [{ catalogId: 'cat-1', context: ['DEFAULT', 'WHITELABEL', 'INDOOR'] }] } }).match(/fora do catálogo/g) || []).length, 0);
+  assert.equal((render(forms.PriceStatusTab, { ctx: { ...open.ctx, catalogs: [] } }).match(/fora do catálogo/g) || []).length, 0);        // catálogo desconhecido: nada é escondido
+  // cartão de resultado com a conferência separada por fatos e as leituras de cada tentativa
+  const verified = render(forms.ResultCard, { entry: h.makeLogEntry({ title: 'Pausar', preview: { status: 'UNAVAILABLE' }, result: { ok: true, status: 200,
+    data: { operation: { opId: 'op9', upstreamStatus: 200, durationMs: 42 }, verification: { ...REPORTED_UNCONFIRMED, attemptsLog: [{ attempt: 1, atMs: 300, ok: true, matched: false, observed: { status: 'AVAILABLE', contextModifiers: [] } }] } } } }) });
+  for (const label of ['Requisição aceita pelo iFood', 'Alteração confirmada por leitura posterior', 'Tempo de propagação', 'Limite de homologação \\(2 s\\)', 'Contextos efetivamente aplicáveis']) assert.match(verified, new RegExp(label));
+  assert.match(verified, /Sem confirmação — janela observada: 1822 ms em 5 leitura/); assert.match(verified, /NÃO atendido — sem confirmação dentro do limite/);
+  assert.match(verified, /Leituras de verificação \(1\)/); assert.match(verified, /&quot;status&quot;: &quot;AVAILABLE&quot;/);
+  assert.ok(!/fora do limite/i.test(verified.replace(/NÃO atendido — sem confirmação dentro do limite/, '')), 'não deve chamar 1822 ms de fora do limite');
+  assert.ok(!/accessToken|clientSecret|Bearer/i.test(verified));
   const result = render(forms.ResultCard, { entry: h.makeLogEntry({ title: 'x', preview: { a: 1 }, result: { ok: false, status: 422, data: { detail: { code: 'validation', message: 'm', fields: { name: 'Máximo de 100 caracteres (tem 101).' } } } } }) });
   assert.match(result, /Não executado/); assert.match(result, /Máximo de 100 caracteres/);
   assert.equal(render(forms.ResultCard, { entry: null }), '');

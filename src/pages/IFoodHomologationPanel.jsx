@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  buildEvidenceDocument, describeWriteError, evidenceFileName, formatStamp, homologationApi, knownFromResult, makeLogEntry, mergeKnown,
+  VERDICT_LABEL, buildEvidenceDocument, describeWriteError, evidenceFileName, formatStamp, homologationApi, knownFromResult, makeLogEntry, mergeKnown,
 } from '../utils/ifood-homologation.js';
 import { BatchTab, CategoriesTab, ErrorsTab, ItemsTab, LanguagesTab, MerchantTab, PriceStatusTab } from './IFoodHomologationForms.jsx';
 
@@ -123,7 +123,7 @@ export function LogTab({ log, onClear, onDownload }) {
           <div className="access-table-wrap"><table className="access-table">
             <thead><tr><th>Início</th><th>Quem</th><th>Ação</th><th>Resultado</th><th>ms</th><th>Registro</th></tr></thead>
             <tbody>{server.records.map((r) => (
-              <tr key={r.opId}><td>{r.startedAt}</td><td>{r.actor}</td><td>{r.action}</td><td>{r.outcome}{r.upstreamStatus ? ` · HTTP ${r.upstreamStatus}` : ''}</td><td>{r.durationMs ?? '—'}</td><td><code>{r.opId}</code></td></tr>
+              <tr key={r.opId}><td>{r.startedAt}</td><td>{r.actor}</td><td>{r.action}</td><td>{r.outcome}{r.upstreamStatus ? ` · HTTP ${r.upstreamStatus}` : ''}{r.verification?.verdict ? ` · conferência: ${VERDICT_LABEL[r.verification.verdict] || r.verification.verdict}${r.verification.propagationMs != null ? ` (${r.verification.propagationMs} ms)` : ''}` : ''}</td><td>{r.durationMs ?? '—'}</td><td><code>{r.opId}</code></td></tr>
             ))}</tbody>
           </table></div>
         ) : <p className="ifo-muted">Nenhum registro encontrado (o armazenamento de auditoria pode estar indisponível; os eventos continuam no log do servidor).</p>)}

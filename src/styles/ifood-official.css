@@ -68,3 +68,12 @@ textarea.ifo-input{resize:vertical;min-height:60px}
 [data-theme="dark"] .ifo-result-warn{background:rgba(245,158,11,.14);color:#fcd34d;border-color:rgba(245,158,11,.4)}
 [data-theme="dark"] .ifo-result-bad{background:rgba(244,63,94,.14);color:#fda4af;border-color:rgba(244,63,94,.4)}
 [data-theme="dark"] .ifo-group,[data-theme="dark"] .ifo-contexts{border-color:var(--ih-border,#374151)}
+
+/* ---- Conferência por leitura posterior (aceita · confirmada · propagação · limite · contextos) ---- */
+.ifo-verify{display:grid;gap:8px}
+.ifo-verify .ifo-dl{display:grid;grid-template-columns:1fr;gap:6px}
+.ifo-vrow{display:grid;grid-template-columns:minmax(150px,230px) 1fr;gap:4px 12px;padding:6px 10px;border-left:4px solid #98a2b3;border-radius:6px;background:rgba(255,255,255,.55)}
+.ifo-vrow dt{font-weight:800;color:#475467}.ifo-vrow dd{margin:0;word-break:break-word}
+.ifo-vrow-ok{border-left-color:#12b76a}.ifo-vrow-warn{border-left-color:#f79009}.ifo-vrow-bad{border-left-color:#f04438}
+@media(max-width:600px){.ifo-vrow{grid-template-columns:1fr}}
+[data-theme="dark"] .ifo-vrow{background:rgba(255,255,255,.04)}[data-theme="dark"] .ifo-vrow dt{color:var(--ih-text,#f3f4f6)}

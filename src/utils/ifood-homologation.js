@@ -97,17 +97,99 @@ export function describeHandled(handled) {
   return `O iFood respondeu HTTP ${handled.httpStatus}${code}: ${handled.message}. O portal tratou o erro (tipo ${handled.kind}) e mostrou esta mensagem.`;
 }
 
+// Conferência por leitura posterior. O iFood responder 200 só quer dizer "aceitei": a alteração precisa aparecer numa leitura
+// seguinte (até 2 s). Os cinco fatos ficam separados: aceita · confirmada · tempo de propagação · limite · contextos aplicáveis.
+const listText = (list) => (list || []).join(', ');
+const acceptedText = (v) => (v?.accepted ? `Requisição aceita pelo iFood (HTTP ${v.accepted.httpStatus ?? '—'}${v.accepted.durationMs != null ? `, ${v.accepted.durationMs} ms` : ''}). ` : '');
+
+export function verdictOf(v) {
+  if (!v) return null;
+  if (v.verdict) return v.verdict;                                                     // formato atual
+  if (v.matched === true) return v.withinBudget ? 'confirmed_within_limit' : 'confirmed_over_limit';
+  if (v.matched === false) return 'not_confirmed';
+  return 'unreadable';
+}
+
+export const VERDICT_LABEL = {
+  confirmed_within_limit: 'confirmada dentro do limite', confirmed_over_limit: 'confirmada FORA do limite', not_confirmed: 'não confirmada',
+  not_verifiable: 'nada a conferir', not_verified: 'sem conferência', unreadable: 'leitura falhou',
+};
+
 export function verificationText(verification) {
   if (!verification) return '';
-  const ms = verification.elapsedMs;
-  if (verification.matched === true) {
-    return `Confirmado no iFood em ${ms} ms (${verification.attempts} leitura(s)) — ${verification.withinBudget ? 'dentro' : 'FORA'} do limite de 2 s.`;
+  const v = verification;
+  const limit = `${(v.limitMs ?? 2000) / 1000} s`;
+  const reads = `${v.attempts} leitura(s)`;
+  const extras = [
+    v.notes?.length ? ` ${v.notes.join(' ')}` : '',
+    v.contexts?.notApplicable?.length ? ` Contextos fora do catálogo (não conferidos): ${listText(v.contexts.notApplicable)}.` : '',
+  ].join('');
+  switch (verdictOf(v)) {
+    case 'confirmed_within_limit':
+      return `${acceptedText(v)}Confirmado por leitura posterior em ${v.propagationMs ?? v.elapsedMs} ms (${reads}) — dentro do limite de ${limit}.${extras}`;
+    case 'confirmed_over_limit':
+      return `${acceptedText(v)}Confirmado por leitura posterior só aos ${v.propagationMs ?? v.elapsedMs} ms — FORA do limite de ${limit}.${extras}`;
+    case 'not_confirmed': {
+      const diff = v.differences?.length ? ` Diferenças: ${v.differences.join(', ')}.` : '';
+      const late = v.lateRead ? ' Uma leitura de diagnóstico, feita depois da janela, também não confirmou.' : '';
+      return `${acceptedText(v)}NÃO confirmado: em ${reads} ao longo de ${v.windowMs ?? v.elapsedMs} ms (janela de ${limit}) o iFood não devolveu o valor pedido.${diff}${late}${extras}`;
+    }
+    case 'not_verifiable':
+      return `${acceptedText(v)}Nada a conferir: nenhum dos contextos pedidos pertence ao catálogo (contextos do catálogo: ${listText(v.contexts?.catalogContexts) || '—'}).`;
+    case 'not_verified':
+      return `${acceptedText(v)}Sem conferência por leitura: informe o item do adicional para o portal poder confirmar.`;
+    default:
+      return `${acceptedText(v)}Não foi possível conferir no iFood (${v.error || 'erro de leitura'}).`;
   }
-  if (verification.matched === false) {
-    const diff = verification.differences?.length ? ` Diferenças: ${verification.differences.join(', ')}.` : '';
-    return `NÃO refletiu no iFood em ${ms} ms (${verification.attempts} leitura(s)) — fora do limite de 2 s.${diff}`;
+}
+
+// As mesmas cinco informações, uma por linha, para o cartão de resultado e para o vídeo.
+export function verificationRows(verification) {
+  if (!verification) return [];
+  const v = verification;
+  const verdict = verdictOf(v);
+  const limit = `${(v.limitMs ?? 2000) / 1000} s`;
+  const confirmed = verdict === 'confirmed_within_limit' || verdict === 'confirmed_over_limit';
+  const accepted = v.accepted
+    ? { value: v.accepted.ok === false ? 'Não — o iFood recusou' : `Sim — HTTP ${v.accepted.httpStatus ?? '—'}${v.accepted.durationMs != null ? ` em ${v.accepted.durationMs} ms` : ''}`, tone: v.accepted.ok === false ? 'bad' : 'ok' }
+    : { value: '—', tone: 'neutral' };
+  const confirmedRow = { within: ['Sim, por leitura posterior', 'ok'], over: ['Sim, por leitura posterior', 'warn'] };
+  const rows = [
+    ['Requisição aceita pelo iFood', accepted.value, accepted.tone],
+    ['Alteração confirmada por leitura posterior',
+      confirmed ? confirmedRow[verdict === 'confirmed_within_limit' ? 'within' : 'over'][0]
+        : verdict === 'not_confirmed' ? 'Não — as leituras não mostraram o valor pedido'
+          : verdict === 'not_verifiable' ? 'Não aplicável — nenhum contexto pedido pertence ao catálogo'
+            : verdict === 'not_verified' ? 'Não verificada — item do adicional não informado' : `Não foi possível ler (${v.error || 'erro de leitura'})`,
+      confirmed ? 'ok' : verdict === 'not_confirmed' ? 'bad' : 'warn'],
+    ['Tempo de propagação',
+      confirmed ? `${v.propagationMs} ms (do fim da requisição até a leitura que confirmou; ${v.attempts} leitura(s) na janela)`
+        : v.windowMs != null ? `Sem confirmação — janela observada: ${v.windowMs} ms em ${v.attempts} leitura(s)` : '—',
+      confirmed ? 'neutral' : 'warn'],
+    [`Limite de homologação (${limit})`,
+      verdict === 'confirmed_within_limit' ? 'Atendido — confirmado dentro do limite'
+        : verdict === 'confirmed_over_limit' ? 'NÃO atendido — confirmado só depois do limite'
+          : verdict === 'not_confirmed' ? 'NÃO atendido — sem confirmação dentro do limite' : 'Não avaliado',
+      verdict === 'confirmed_within_limit' ? 'ok' : verdict === 'confirmed_over_limit' || verdict === 'not_confirmed' ? 'bad' : 'neutral'],
+  ];
+  const ctx = v.contexts;
+  if (ctx) {
+    const catalog = ctx.catalogKnown ? `contextos do catálogo: ${listText(ctx.catalogContexts)}` : ctx.catalogKnown === false ? 'contextos do catálogo não puderam ser lidos' : '';
+    const asked = ctx.requested?.length ? `pedidos ${listText(ctx.requested)}` : 'só a raiz do item foi alterada';
+    const skipped = ctx.notApplicable?.length ? `; fora do catálogo e não conferidos: ${listText(ctx.notApplicable)}` : '';
+    const inherit = ctx.catalogKnown === false && ctx.requested?.length ? ' — conferidos com herança da raiz (contexto sem modificador vale a raiz)' : '';
+    rows.push(['Contextos efetivamente aplicáveis', `${asked}${catalog ? ` · ${catalog}` : ''}${skipped}${inherit}`, ctx.notApplicable?.length ? 'warn' : 'neutral']);
   }
-  return `Não foi possível conferir no iFood (${verification.error || 'erro de leitura'}).`;
+  if (v.notes?.length) rows.push(['Atenção', v.notes.join(' '), 'warn']);
+  return rows.map(([label, value, tone]) => ({ label, value, tone }));
+}
+
+// Contextos de venda que o catálogo selecionado tem (`GET catalogs` → context[]); null = desconhecido.
+export function catalogContexts(catalogs, catalogId) {
+  const pool = (catalogs || []).filter((c) => !catalogId || c.catalogId === catalogId);
+  const found = new Set();
+  for (const catalog of pool) for (const value of [].concat(catalog.context || catalog.catalogContext || [])) if (value) found.add(String(value).toUpperCase());
+  return found.size ? [...found] : null;
 }
 
 // ------------------------------------------------------------------ data/hora do computador (exigência dos vídeos)
@@ -197,19 +279,31 @@ export function buildLanguagesBody({ categoryId, externalCode, rows }) {
   return body;
 }
 
-export function buildPriceBody({ price, contexts }) {
+// `verify` = dica só para o portal CONFERIR depois (catálogo e, para adicionais, o item que o contém); o servidor não a envia ao iFood.
+export function verifyHint({ catalogId, itemId } = {}) {
+  const hint = {};
+  if (!blank(catalogId)) hint.catalogId = String(catalogId);
+  if (!blank(itemId)) hint.itemId = String(itemId);
+  return Object.keys(hint).length ? hint : null;
+}
+
+export function buildPriceBody({ price, contexts, verify }) {
   const body = {};
   if (!blank(price)) body.price = String(price).trim();
   const entries = contextEntries(contexts, ['price']);
   if (entries.length) body.contexts = entries;
+  const hint = verifyHint(verify);
+  if (hint) body.verify = hint;
   return body;
 }
 
-export function buildStatusBody({ status, contexts }) {
+export function buildStatusBody({ status, contexts, verify }) {
   const body = {};
   if (!blank(status)) body.status = status;
   const entries = contextEntries(contexts, ['status']);
   if (entries.length) body.contexts = entries;
+  const hint = verifyHint(verify);
+  if (hint) body.verify = hint;
   return body;
 }
 

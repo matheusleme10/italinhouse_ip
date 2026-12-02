@@ -570,8 +570,10 @@ def test_propagation_slower_than_two_seconds_is_reported_not_hidden():
     created = run(env.svc.upsert_item(CTX, TEST_MERCHANT, item_data()))
     out = run(env.svc.set_item_price(CTX, TEST_MERCHANT, created["ids"]["itemId"], {"price": 40}))
     verification = out["verification"]
-    assert verification["matched"] is False and verification["withinBudget"] is False
-    assert 1 <= len(env.clock.sleeps) <= 5 and sum(env.clock.sleeps) <= 2.0 + 1e-6 and verification["elapsedMs"] <= 2100
+    assert verification["matched"] is False and verification["withinBudget"] is False and verification["verdict"] == "not_confirmed"
+    # a janela de conferência continua sendo de 2 s; só há UMA leitura de diagnóstico depois dela (nunca conta para o limite)
+    assert 1 <= len(env.clock.sleeps[:-1]) <= 5 and sum(env.clock.sleeps[:-1]) <= 2.0 + 1e-6 and verification["windowMs"] <= 2000
+    assert verification["lateRead"] is True and verification["attemptsLog"][-1]["afterWindow"] is True and verification["limitMs"] == 2000
 
 
 def test_verification_failure_to_read_is_reported_as_unknown():

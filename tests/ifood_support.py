@@ -136,13 +136,20 @@ class MemoryStore:
 
 class CatalogStore:
     """Mini-iFood com estado para o Catalog: PUT/GET flat/PATCH preço-status/categorias. `lag` = nº de leituras que ainda
-    devolvem o valor ANTIGO depois de um PATCH (simula a propagação)."""
+    devolvem o valor ANTIGO depois de um PATCH (simula a propagação).
 
-    def __init__(self, fake: "FakeIFood", merchant: str = TEST_MERCHANT, lag: int = 0) -> None:
+    `catalog_contexts=None` (padrão, legado): aceita e guarda modificador para QUALQUER contexto.
+    `catalog_contexts=("DEFAULT",)`: comportamento REAL observado na homologação — `GET catalogs` devolve só esses contextos e a
+    API NÃO guarda `contextModifier` de contexto que o catálogo não tem (ele herda a raiz); o modificador criado por um PATCH de
+    status traz só `catalogContext`, `status` e `itemContextId` (sem `price`)."""
+
+    def __init__(self, fake: "FakeIFood", merchant: str = TEST_MERCHANT, lag: int = 0, catalog_contexts: tuple | None = None) -> None:
         self.items: dict[str, dict] = {}
         self.categories: dict[str, dict] = {}
         self.pending: dict[str, list] = {}
         self.lag = lag
+        self.catalog_contexts = tuple(catalog_contexts) if catalog_contexts is not None else None
+        self.reads = 0
         base = f"/catalog/v2.0/merchants/{merchant}"
         uuid = r"[0-9a-f\-]{36}"
         fake.on_re("POST", rf"{base}/catalogs/[^/]+/categories", self._create_category)
@@ -151,6 +158,37 @@ class CatalogStore:
         fake.on_re("GET", rf"{base}/items/({uuid})/flat", self._flat)
         fake.on_re("PATCH", rf"{base}/items/price", self._price)
         fake.on_re("PATCH", rf"{base}/items/status", self._status)
+        fake.on_re("PATCH", rf"{base}/options/price", self._option_price)
+        fake.on_re("PATCH", rf"{base}/options/status", self._option_status)
+        if self.catalog_contexts is not None:
+            fake.on("GET", f"{base}/catalogs", lambda _call: httpx.Response(200, json=[{
+                "catalogId": CATALOG, "status": "AVAILABLE", "context": list(self.catalog_contexts), "modifiedAt": "2026-12-02T12:00:00Z",
+                "groupId": "g-1"}]))
+
+    # -- contexto: o legado cria modificador para qualquer contexto; o "real" só para os do catálogo
+    def _set_context(self, entity: dict, context: str, *, status=None, price=None) -> None:
+        if self.catalog_contexts is not None and context not in self.catalog_contexts:
+            return                                                # a API real ignora: o contexto herda a raiz
+        modifiers = entity.setdefault("contextModifiers", [])
+        for modifier in modifiers:
+            if modifier["catalogContext"] == context:
+                if status is not None:
+                    modifier["status"] = status
+                if price is not None:
+                    modifier["price"] = {"value": price}
+                return
+        fresh: dict = {"catalogContext": context}
+        if self.catalog_contexts is not None:
+            fresh["itemContextId"] = f"ctx-{context.lower()}-0001"
+            if status is not None:
+                fresh["status"] = status
+            if price is not None:
+                fresh["price"] = {"value": price}
+        else:                                                     # legado
+            fresh["status"] = status if status is not None else entity.get("status")
+            if price is not None:
+                fresh["price"] = {"value": price}
+        modifiers.append(fresh)
 
     def _create_category(self, call, _m):
         self.categories[call.body["id"]] = dict(call.body)
@@ -166,11 +204,17 @@ class CatalogStore:
         body = call.body
         if not isinstance(body, dict) or not body.get("item", {}).get("name", body.get("products", [{}])[0].get("name") if body.get("products") else None):
             return httpx.Response(400, json={"code": "BadRequest", "message": "Campos obrigatórios ausentes"})
-        self.items[body["item"]["id"]] = copy.deepcopy(body)
+        stored = copy.deepcopy(body)
+        if self.catalog_contexts is not None:                      # a API real não guarda modificador de contexto fora do catálogo
+            item = stored.get("item", {})
+            if item.get("contextModifiers"):
+                item["contextModifiers"] = [m for m in item["contextModifiers"] if m.get("catalogContext") in self.catalog_contexts]
+        self.items[body["item"]["id"]] = stored
         return httpx.Response(200, json={})
 
     def _flat(self, call, m):
         item_id = m.group(1)
+        self.reads += 1
         if item_id not in self.items:
             return httpx.Response(404, json={"code": "NotFound", "message": "Item não encontrado"})
         queue = self.pending.get(item_id)
@@ -192,12 +236,7 @@ class CatalogStore:
         if body.get("price"):
             item["price"] = body["price"]
         for entry in body.get("priceByCatalog", []):
-            for mod in item.setdefault("contextModifiers", []):
-                if mod["catalogContext"] == entry["catalogContext"]:
-                    mod["price"] = {"value": entry["value"]}
-                    break
-            else:
-                item["contextModifiers"].append({"catalogContext": entry["catalogContext"], "status": item["status"], "price": {"value": entry["value"]}})
+            self._set_context(item, entry["catalogContext"], price=entry["value"])
         return httpx.Response(200, json=body)
 
     def _status(self, call, _m):
@@ -209,10 +248,36 @@ class CatalogStore:
         if body.get("status"):
             item["status"] = body["status"]
         for entry in body.get("statusByCatalog", []):
-            for mod in item.setdefault("contextModifiers", []):
-                if mod["catalogContext"] == entry["catalogContext"]:
-                    mod["status"] = entry["status"]
-                    break
-            else:
-                item["contextModifiers"].append({"catalogContext": entry["catalogContext"], "status": entry["status"]})
+            self._set_context(item, entry["catalogContext"], status=entry["status"])
+        return httpx.Response(200, json=body)
+
+    def _find_option(self, option_id):
+        for stored in self.items.values():
+            for option in stored.get("options") or []:
+                if option.get("id") == option_id:
+                    return stored, option
+        return None, None
+
+    def _option_price(self, call, _m):
+        body = call.body
+        stored, option = self._find_option(body["optionId"])
+        if option is None:
+            return httpx.Response(404, json={"code": "NotFound", "message": "Opção não encontrada"})
+        self._hold_old(next(k for k, v in self.items.items() if v is stored))
+        if body.get("price"):
+            option["price"] = body["price"]
+        for entry in body.get("priceByCatalog", []):
+            self._set_context(option, entry["catalogContext"], price=entry["value"])
+        return httpx.Response(200, json=body)
+
+    def _option_status(self, call, _m):
+        body = call.body
+        stored, option = self._find_option(body["optionId"])
+        if option is None:
+            return httpx.Response(404, json={"code": "NotFound", "message": "Opção não encontrada"})
+        self._hold_old(next(k for k, v in self.items.items() if v is stored))
+        if body.get("status"):
+            option["status"] = body["status"]
+        for entry in body.get("statusByCatalog", []):
+            self._set_context(option, entry["catalogContext"], status=entry["status"])
         return httpx.Response(200, json=body)

@@ -1,8 +1,8 @@
 # Homologação iFood — módulo Catalog (restaurantes) e critérios aplicáveis do Merchant
 
-Versão 1 · 02/12/2026 · branch `dev/login-individual-ifood-oficial` · somente Preview/desenvolvimento, **nunca produção**.
+Versão 2 · 02/12/2026 (v2: conferência por leitura posterior corrigida — seção 5) · branch `dev/login-individual-ifood-oficial` · somente Preview/desenvolvimento, **nunca produção**.
 
-Documentação oficial usada: [Catalog – homologação](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/homologation), [Catalog – endpoints](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints) e [categorias de homologação](https://developer.ifood.com.br/en-US/docs/getting-started/homologation/categories). Onde o guia e o OpenAPI oficial divergem, o código segue o **OpenAPI** (seção 7).
+Documentação oficial usada: [Catalog – homologação](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/homologation), [Catalog – endpoints](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints) e [categorias de homologação](https://developer.ifood.com.br/en-US/docs/getting-started/homologation/categories). Onde o guia e o OpenAPI oficial divergem, o código segue o **OpenAPI** (seção 8).
 
 ---
 
@@ -20,7 +20,7 @@ Correção (commit `64e486a`): a leitura usa `includeItems=true`, confere catego
 | `items_not_embedded` / `legacy_param_only` / `products_without_items` | resposta sem os itens embutidos (parser/parâmetro) | amarelo |
 | `read_error` | **falha de leitura** (HTTP/timeout), não catálogo vazio | vermelho |
 
-A resposta do diagnóstico traz cada tentativa (`categories?includeItems=true` e a variante antiga, lado a lado, com contagem de categorias/itens). **Se, depois da correção, a loja de teste continuar com 0 itens, o catálogo está de fato vazio** — é o esperado antes de criar os itens da homologação (seção 4, vídeos 2 e 3).
+A resposta do diagnóstico traz cada tentativa (`categories?includeItems=true` e a variante antiga, lado a lado, com contagem de categorias/itens). **Se, depois da correção, a loja de teste continuar com 0 itens, o catálogo está de fato vazio** — é o esperado antes de criar os itens da homologação (seção 6, vídeos 2 e 3).
 
 ---
 
@@ -66,10 +66,10 @@ Legenda de evidência: **V** = vídeo com data/hora do computador visível · **
 | C-06 | Criar item simples (título, descrição, preço) e consultá-lo | `upsert_item` → `PUT /items` (item+produto, UUID v4 gerados, `externalCode` único); leitura `GET items/{id}/flat` | **Itens e adicionais** → "Exemplo: produto simples" → Enviar → **Consultar item no iFood** | V, J, A |
 | C-07 | Item com **≥ 2 grupos de adicionais**, preços e limites de seleção (mín./máx.) | Editor de grupos (nome, tipo, mín., máx., opções com preço); validação `mín. ≤ máx.` e `mín. ≤ nº de opções` (adicional grátis é aceito) | **Itens e adicionais** → "Exemplo: com 2 grupos de adicionais" → Enviar → Consultar | V, J, A |
 | C-08 | Qualidade: título ≤ 100, descrição ≤ 500, preço numérico > 0, status `AVAILABLE`/`UNAVAILABLE`, erros claros | Contadores na tela + validação local (422 `validation` com os campos) antes de enviar | **Cenários de erro → Validações locais** (título 101, descrição 501, preço 0/negativo/texto, status inválido, min>max, ID inválido) | V, J (registradas como "não executado") |
-| C-09 | Alterar preço e **propagação ≤ 2 s** | `set_item_price` → `PATCH /items/price`; confere por leitura até 2 s (a cada 0,4 s) e informa `matched`, tentativas, `elapsedMs`, `withinBudget` | **Preço e disponibilidade** → item → preço → "Alterar preço…" | V (mensagem "Confirmado no iFood em N ms"), J, A |
-| C-10 | Pausar e reativar produto | `set_item_status` → `PATCH /items/status` | **Preço e disponibilidade** → "Pausar (geral)…" e depois "Reativar (geral)…" | V, J, A |
-| C-11 | Preço/disponibilidade **por contexto de venda** (DEFAULT, WHITELABEL, INDOOR); preços distintos por canal | Grade de contextos em item, preço e status (`contextModifiers` no item; `priceByCatalog`/`statusByCatalog` nos PATCH); verificação por contexto | **Preço e disponibilidade** → preencher 2 contextos com valores diferentes → conferir pelo Consultar | V, J, A |
-| C-12 | Adicionais: preço e disponibilidade da opção | `set_option_price`/`set_option_status` → `PATCH /options/price`, `/options/status` | **Preço e disponibilidade → Adicional (opção de um grupo)** | V, J, A |
+| C-09 | Alterar preço e **propagação ≤ 2 s** | `set_item_price` → `PATCH /items/price`; conferência por leitura posterior (a cada 0,4 s, até 2 s) que separa **requisição aceita · alteração confirmada · tempo de propagação · dentro/fora do limite · contextos aplicáveis** (seção 5) | **Preço e disponibilidade** → item → preço → "Alterar preço…" | V (cartão com as 5 linhas), J (`conferencia` + leituras), A |
+| C-10 | Pausar e reativar produto | `set_item_status` → `PATCH /items/status`; mesma conferência (valor efetivo, com herança da raiz) | **Preço e disponibilidade** → "Pausar (geral)…" e depois "Reativar (geral)…" | V, J, A |
+| C-11 | Preço/disponibilidade **por contexto de venda** (DEFAULT, WHITELABEL, INDOOR); preços distintos por canal | Grade de contextos em item, preço e status (`contextModifiers` no item; `priceByCatalog`/`statusByCatalog` nos PATCH); a tela marca os contextos que o catálogo não tem e a conferência só cobra os do catálogo | **Preço e disponibilidade** → preencher 2 contextos com valores diferentes → conferir pelo Consultar | V, J, A |
+| C-12 | Adicionais: preço e disponibilidade da opção | `set_option_price`/`set_option_status` → `PATCH /options/price`, `/options/status`; **a partir da v2 também conferidos por leitura posterior** do item que contém a opção | **Preço e disponibilidade → Adicional (opção de um grupo)** (o item é preenchido automaticamente) | V, J, A |
 | C-13 | Idiomas pt-BR, es-CO, en-US: acentuação, 50+ caracteres, **preço por idioma** | `upsert_languages`: 3 itens (nome, descrição e preço próprios; `externalCode` com sufixo do idioma); texto normalizado em NFC/UTF-8; todos validados **antes** do primeiro envio | **Idiomas** → "Preencher exemplo (3 idiomas)" → escolher categoria → Enviar | V, J, A |
 | C-14 | Alteração **em lote** de preço/status; 100+ itens em ≤ 10 s | `batch_update` → `PATCH /products/price\|status` (até 500 linhas; recurso ITEM e, opcional, OPTION; contexto opcional) + acompanhamento `GET /batch/{batchId}` (consulta a cada 1 s, estado `batchStatus`, falhas por produto) | **Lotes** → "Preencher com os itens carregados" → Enviar lote → acompanhar até "concluído" (a tela mostra os segundos) | V, J, A |
 | C-15 | Erro de item **inexistente** (404 `NOT_FOUND`) | Cenário `item_not_found` (PATCH status em UUID inexistente); o erro do iFood é o resultado esperado e aparece com HTTP/código/mensagem | **Cenários de erro** → "Item inexistente" | V, J, A |
@@ -77,7 +77,7 @@ Legenda de evidência: **V** = vídeo com data/hora do computador visível · **
 | C-17 | **Preço inválido** (400) | Cenário `invalid_price` (preço −1; exige categoria) | **Cenários de erro** → "Preço inválido" | V, J, A |
 | C-18 | **JSON inválido** (400) | Cenário `invalid_json` (corpo truncado de propósito) | **Cenários de erro** → "JSON inválido" | V, J, A |
 | C-19 | **Conflito** de código externo (409 `CONFLICT`) | Cenário `duplicate_external_code` (exige categoria e o `externalCode` de um item existente) | **Cenários de erro** → "Código externo duplicado" | V, J, A |
-| C-20 | Tratamento de erros: `CONFLICT`/`NOT_FOUND`/`VALIDATION_ERROR` com mensagem clara; retry só p/ 5xx/timeout/429 com backoff; `Retry-After`; timeout ≤ 30 s | Erros do portal tipados (`validation` 422, `rejected` 422, `conflict` 409, `not_found` 404, `not_allowed` 403…) mantendo código e mensagem do iFood; backoff exponencial (3 tentativas), respeita `Retry-After`, 4xx nunca repete; orçamento total 25 s | Coberto por testes automatizados (seção 6); na tela, qualquer recusa mostra HTTP + código + mensagem | J, testes |
+| C-20 | Tratamento de erros: `CONFLICT`/`NOT_FOUND`/`VALIDATION_ERROR` com mensagem clara; retry só p/ 5xx/timeout/429 com backoff; `Retry-After`; timeout ≤ 30 s | Erros do portal tipados (`validation` 422, `rejected` 422, `conflict` 409, `not_found` 404, `not_allowed` 403…) mantendo código e mensagem do iFood; backoff exponencial (3 tentativas), respeita `Retry-After`, 4xx nunca repete; orçamento total 25 s | Coberto por testes automatizados (seção 7); na tela, qualquer recusa mostra HTTP + código + mensagem | J, testes |
 
 ### Merchant (critérios aplicáveis)
 
@@ -93,7 +93,34 @@ Legenda de evidência: **V** = vídeo com data/hora do computador visível · **
 
 ---
 
-## 5. Roteiro de gravação dos vídeos (ordem sugerida)
+## 5. Conferência por leitura posterior — como interpretar (v2)
+
+O `HTTP 200` do `PATCH` só diz que o iFood **aceitou** a requisição. Para provar que a alteração valeu, o portal lê o item de volta (`GET items/{id}/flat`) a cada 0,4 s por até **2 s** (limite de homologação — **não é ampliado em nenhum caso**) e mostra cinco fatos, cada um na sua linha:
+
+| Linha no cartão | Campo (`verification.*`) | Significado |
+|---|---|---|
+| Requisição aceita pelo iFood | `accepted` (`ok`, `httpStatus`, `durationMs`) | o `PATCH` foi aceito (ex.: HTTP 200 em 42 ms) — nada a ver com a alteração já estar refletida |
+| Alteração confirmada por leitura posterior | `confirmed` / `verdict` | uma leitura mostrou o valor pedido (`true`), nenhuma mostrou (`false`), ou não foi possível ler (`null`) |
+| Tempo de propagação | `propagationMs` | do fim do `PATCH` até a leitura que confirmou; vazio quando não confirmou (`windowMs` = janela observada) |
+| Limite de homologação (2 s) | `withinLimit`, `limitMs` | **só é "atendido" se confirmado em ≤ 2 s**; confirmado depois = `confirmed_over_limit`; não confirmado = `not_confirmed` (nunca se diz "passou de 2 s" quando a janela terminou antes, como em 1822 ms) |
+| Contextos efetivamente aplicáveis | `contexts` (`requested`, `catalogContexts`, `checked`, `notApplicable`) | contextos pedidos × contextos que o catálogo realmente tem (`GET catalogs → context[]`) |
+
+Vereditos (`verdict`): `confirmed_within_limit` · `confirmed_over_limit` · `not_confirmed` · `not_verifiable` (nenhum contexto pedido pertence ao catálogo) · `not_verified` (adicional sem item informado) · `unreadable` (a leitura falhou).
+
+**Regras de comparação (guia "Gerenciar disponibilidade" e "Fundamentos"):**
+
+1. **Contexto sem `contextModifier` herda a raiz do item** (e modificador sem o campo, p. ex. só `status`, herda a raiz no preço). O valor *efetivo* de um contexto é o do modificador, se existir, ou o da raiz. A conferência compara o valor efetivo — ela **não exige** modificador explícito em todos os contextos.
+2. **Só se cobram os contextos do catálogo.** Contexto pedido que o catálogo não tem (ex.: WHITELABEL/INDOOR num catálogo só com DEFAULT) aparece como "fora do catálogo e não conferido"; não conta a favor nem contra.
+3. **Raiz confirmada ≠ canal pausado:** se a raiz foi alterada mas um contexto tem modificador próprio com outro valor, o resultado traz a nota "o contexto X mantém status próprio…" (ex.: reativar só a raiz com o DEFAULT ainda `UNAVAILABLE`).
+4. Se a janela de 2 s termina sem confirmação, o portal faz **uma única leitura de diagnóstico depois da janela** (`afterWindow: true`) apenas para distinguir "propagou devagar" (`confirmed_over_limit`) de "o valor não bate" (`not_confirmed`). Ela nunca transforma o resultado em "dentro do limite".
+
+**Registro de cada leitura (para achar a causa real):** `verification.attemptsLog` guarda, por tentativa, `startMs`/`atMs`/`readMs`, `afterWindow`, o recorte devolvido pelo iFood (`observed`: `status`, `price` e `contextModifiers` — só campos de preço/status) e cada comparação (`checks`: esperado × observado × origem `root|modifier|inherited`). Fica em três lugares: no cartão da tela (detalhe "Leituras de verificação"), no **JSON de evidências** (`conferencia`) e no **registro de auditoria** da operação (`ifood-audit/…`; evento `ifood_write_audit` fase `verified` no log). Nunca há token, cabeçalho ou credencial.
+
+**Histórico (02/12/2026):** na primeira rodada real, `PATCH items/status` voltou HTTP 200 em 42 ms (UNAVAILABLE na raiz e nos três contextos) e a conferência acusou `matched: false` (5 leituras, 1822 ms), embora a consulta posterior mostrasse a raiz e o DEFAULT em `UNAVAILABLE`. Causa: o validador exigia modificador explícito em todos os contextos (a regra de herança não era aplicada e o catálogo só tem DEFAULT) e a mensagem "fora do limite" era fixa para qualquer não confirmação. Corrigido na v2, com testes de regressão (`tests/test_ifood_verification.py`) usando um iFood simulado que reproduz o formato real. Afetava também preço por contexto, reativação e itens criados com contextos; os adicionais não tinham conferência e passaram a ter.
+
+---
+
+## 6. Roteiro de gravação dos vídeos (ordem sugerida)
 
 Mantenha o relógio do computador visível (o painel também exibe um). Um vídeo por cenário, como o iFood pede; baixe o JSON de evidências ao final de cada bloco.
 
@@ -113,15 +140,16 @@ Antes de gravar, confirme com o Matheus qual será a loja de teste e que a flag 
 
 ---
 
-## 6. Testes automatizados
+## 7. Testes automatizados
 
 | Suíte | Arquivo | Cobertura |
 |---|---|---|
 | Diagnóstico de leitura | `tests/test_ifood_catalog_diagnosis.py` | `includeItems`, vazio × falha de leitura, todas as categorias (inclusive vazias) |
 | Backend de escrita (≈ 250 testes) | `tests/test_ifood_catalog_homologation.py` | travas na ordem, bloqueio antes de qualquer rede, validação (título/descrição/preço/status/UUID/limites), corpos do contrato, categoria/item/grupos/contextos/idiomas/lote/Merchant, verificação ≤ 2 s e relato quando passa disso, cenários de erro, retry/backoff/`Retry-After`/timeout/renovação de token, auditoria (inclui falha de armazenamento), nenhuma credencial em erro/auditoria/log, **só a loja de teste chega ao iFood**, rotas (admin, produção bloqueada, flag, confirmação) |
+| Conferência por leitura posterior (v2, formato real da API) | `tests/test_ifood_verification.py` | caso reportado (raiz + 3 contextos, catálogo só com DEFAULT), herança da raiz, preço/reativação/adicionais, 1822 ms ≠ "fora do limite", propagação dentro/fora/nunca, leitura de diagnóstico, registro de cada leitura e auditoria sem credenciais, travas preservadas, módulo `propagation.py` |
 | Interface | `tests/js/ifood-homologation.test.mjs` | cabeçalho de confirmação só nas escritas, corpos e parsers (item, grupos, contextos, lote, horários, datas UTC), mensagens de erro, andamento do lote, evidências (horário do computador, sem segredo), render dos formulários (escrita travada sem permissão), diálogo de confirmação e diagnóstico |
 
-Resultado da última execução (02/12/2026): **660 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **28 testes JS** passando; `vite build` sem erros. Comandos:
+Resultado da última execução (02/12/2026): **680 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **31 testes JS** passando; `vite build` sem erros. Comandos:
 
 ```
 python -m pytest -q
@@ -133,7 +161,7 @@ Todos usam HTTP simulado: **nenhuma chamada real ao iFood é feita pelos testes*
 
 ---
 
-## 7. Pontos para confirmar com o analista do iFood (e riscos conhecidos)
+## 8. Pontos para confirmar com o analista do iFood (e riscos conhecidos)
 
 1. **`PATCH /items/price` e `/items/status`** estão marcados como *deprecated* no OpenAPI, mas são os citados nos critérios de homologação; foram usados como no critério. Se o analista rejeitar, o plano B já existe na tela: a aba **Lotes** altera preço/status de um único produto com `PATCH /products/price|status` (uma linha), sem nova programação.
 2. **Divergências guia × OpenAPI** (seguimos o OpenAPI): posição de `min`/`max` (no grupo de adicionais), caminho de categorias e formato do lote (`batchId` + `GET /batch/{id}` com `batchStatus`).
@@ -146,7 +174,7 @@ Todos usam HTTP simulado: **nenhuma chamada real ao iFood é feita pelos testes*
 
 ---
 
-## 8. Referência rápida de rotas (todas exigem administrador)
+## 9. Referência rápida de rotas (todas exigem administrador)
 
 Leitura: `GET /api/ifood/official/homologation/status` · `/audit` · `/merchants/{id}/items/{itemId}` · `/merchants/{id}/batch/{batchId}` · `/merchants/{id}/interruptions` · `/merchants/{id}/opening-hours`.
 
