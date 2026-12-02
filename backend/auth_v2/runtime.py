@@ -14,8 +14,9 @@ from .identity import RegistryConfig, StableUnitRegistry
 from .permissions import AuthzContext
 from .repository_pg import PostgresUnitRepository, PostgresUserRepository
 from .services.auth_service import AuthService
+from .. import hosting
 from ..storage import resolve_blob_token
-from .state import AuditStore, BlobBackend, LocalFileBackend, StateSecurityStore
+from .state import AuditStore, BlobBackend, LocalFileBackend, StateSecurityStore, UnavailableBackend
 from .tokens import SessionPolicy, TokenSigner
 
 UNIT_CACHE_TTL = 30.0
@@ -64,9 +65,11 @@ _LOCK = threading.Lock()
 
 
 def _state_backend(settings: AuthV2Settings):
-    token, _source = resolve_blob_token()          # mesma resolução do backend/storage.py (ponto único de configuração)
+    token, _source = resolve_blob_token()          # mesma resolução (por estágio) do backend/storage.py
     if token:
         return BlobBackend(token)
+    if hosting.is_ephemeral_runtime():
+        return UnavailableBackend()                # Preview sem token do Preview etc.: nega, nunca cai em outro store
     return LocalFileBackend(Path(__file__).resolve().parents[2] / "data" / "auth-v2")
 
 

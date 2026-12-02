@@ -2451,6 +2451,7 @@ async def health() -> dict:
         "runtime": "python",
         "blobConfigured": bool(BLOB_TOKEN),
         "blobTokenSource": BLOB_TOKEN_SOURCE,
+        "deploymentStage": hosting.deployment_stage() or "unknown",
         "storageMode": "vercel-blob" if BLOB_TOKEN else ("unavailable" if _is_ephemeral_runtime() else "local-disk"),
     }
 

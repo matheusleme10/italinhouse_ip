@@ -72,6 +72,20 @@ class LocalFileBackend:
             raise StateUnavailable("gravação do estado local falhou") from exc
 
 
+class UnavailableBackend:
+    """Sem armazenamento configurado em ambiente sem disco persistente: TODA operação falha (o chamador NEGA).
+    Evita tanto o disco efêmero (estado diferente por instância) quanto qualquer token herdado do ambiente."""
+
+    def __init__(self, reason: str = "armazenamento do estado de segurança não configurado"):
+        self.reason = reason
+
+    def read(self, path: str) -> dict | None:
+        raise StateUnavailable(self.reason)
+
+    def write(self, path: str, data: dict) -> None:
+        raise StateUnavailable(self.reason)
+
+
 class BlobBackend:
     """Vercel Blob (acesso PRIVADO, sem cache). O cliente é criado sob demanda."""
 
@@ -82,6 +96,9 @@ class BlobBackend:
     def _client(self):
         if self._factory:
             return self._factory()
+        if not isinstance(self._token, str) or not self._token.strip():
+            # Sem token explícito o SDK procuraria `BLOB_READ_WRITE_TOKEN` no ambiente (pode ser o de produção).
+            raise ValueError("token do Blob ausente")
         from vercel.blob import BlobClient
         return BlobClient(token=self._token)
 

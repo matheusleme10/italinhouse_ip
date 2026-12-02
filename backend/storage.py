@@ -16,12 +16,18 @@ Contrato (vale para qualquer provedor):
 
 Como migrar (ex.: Amazon S3): implemente `ObjectStorage` numa nova classe (boto3/aioboto3), registre-a em
 `_PROVIDERS` e selecione-a com `STORAGE_BACKEND=s3`. Credenciais vêm do ambiente/papel IAM, não do código.
+
+Isolamento por estágio: o token vem do estágio do deploy (`hosting.deployment_stage()`). No Preview só vale
+`BLOB_PREVIEW_READ_WRITE_TOKEN`; produção e local mantêm a resolução de sempre e nunca aceitam o token do Preview.
+Faltando a credencial do estágio, o armazenamento fica indisponível (falha fechada) — jamais cai no de outro estágio.
 """
 from __future__ import annotations
 
 import asyncio
 import os
 from typing import Callable, Protocol, Sequence
+
+from . import hosting
 
 DEFAULT_PROVIDER = "vercel_blob"
 DEFAULT_CONCURRENCY = 12
@@ -44,15 +50,59 @@ class ObjectStorage(Protocol):
 
 
 # ---------------------------------------------------------------------------------------------- ambiente
+PRODUCTION_TOKEN_VAR = "BLOB_READ_WRITE_TOKEN"
+PREVIEW_TOKEN_VAR = "BLOB_PREVIEW_READ_WRITE_TOKEN"        # criada pela Vercel ao conectar o store do Preview
+PREVIEW_STORE_ID_VAR = "BLOB_PREVIEW_STORE_ID"
+_TOKEN_SUFFIX = "_READ_WRITE_TOKEN"
+
+
+def store_id_from_token(token: str) -> str:
+    """Id do store embutido no token (`vercel_blob_rw_<storeId>_<segredo>`) — a mesma regra do SDK da Vercel, que
+    também monta a URL do objeto a partir dele: um token só alcança o PRÓPRIO store."""
+    parts = (token or "").split("_")
+    return parts[3] if len(parts) > 3 and token.startswith("vercel_blob_rw_") else ""
+
+
+def _same_store(first: str, second: str) -> bool:
+    def normalize(value: str) -> str:
+        value = value.strip().lower()
+        return value[len("store_"):] if value.startswith("store_") else value
+
+    return bool(first and second) and normalize(first) == normalize(second)
+
+
+def _resolve_preview_token() -> tuple[str, str]:
+    """Preview: SOMENTE o token do store do Preview. Nunca cai em `BLOB_READ_WRITE_TOKEN` nem em nenhum outro
+    `*_READ_WRITE_TOKEN` (podem ser do Blob de produção); se faltar, o armazenamento fica indisponível (falha fechada)."""
+    token = os.getenv(PREVIEW_TOKEN_VAR, "").strip()
+    if not token:
+        return "", "preview-token-missing"
+    store_id = store_id_from_token(token)
+    declared = os.getenv(PREVIEW_STORE_ID_VAR, "").strip()
+    if declared and store_id and not _same_store(declared, store_id):
+        return "", "preview-store-mismatch"                 # o token não pertence ao store declarado para o Preview
+    for key, value in os.environ.items():                   # token do Preview igual ao de outro (produção) store?
+        if key.endswith(_TOKEN_SUFFIX) and key != PREVIEW_TOKEN_VAR and value.strip():
+            if value.strip() == token or _same_store(store_id_from_token(value.strip()), store_id):
+                return "", "preview-uses-production-store"
+    return token, PREVIEW_TOKEN_VAR
+
+
 def resolve_blob_token() -> tuple[str, str]:
-    """Token do Vercel Blob e de onde veio. Aceita o nome padrão `BLOB_READ_WRITE_TOKEN` ou, se a integração
-    tiver criado a variável com prefixo próprio (ex.: `X_READ_WRITE_TOKEN`), a primeira que existir.
-    ATENÇÃO (Preview): se a variável de produção estiver em "All Environments", o Preview usaria o Blob de produção."""
-    direct = os.getenv("BLOB_READ_WRITE_TOKEN", "").strip()
+    """Token do Vercel Blob do ESTÁGIO atual e de onde veio.
+
+    * Preview: só `BLOB_PREVIEW_READ_WRITE_TOKEN` (ver `_resolve_preview_token`).
+    * Produção, desenvolvimento e desconhecido (máquina local): comportamento de sempre — `BLOB_READ_WRITE_TOKEN` ou,
+      se a integração tiver criado a variável com prefixo próprio, a primeira `*_READ_WRITE_TOKEN`. O token do Preview
+      NUNCA é aceito aqui (produção jamais usa o store do Preview).
+    O estágio vem de `hosting.deployment_stage()` (`VERCEL_ENV` na Vercel; `APP_ENV` fora dela)."""
+    if hosting.deployment_stage() == hosting.PREVIEW:
+        return _resolve_preview_token()
+    direct = os.getenv(PRODUCTION_TOKEN_VAR, "").strip()
     if direct:
-        return direct, "BLOB_READ_WRITE_TOKEN"
+        return direct, PRODUCTION_TOKEN_VAR
     for key, value in os.environ.items():
-        if key.endswith("_READ_WRITE_TOKEN") and value.strip():
+        if key.endswith(_TOKEN_SUFFIX) and key != PREVIEW_TOKEN_VAR and value.strip():
             return value.strip(), "integration-prefixed"
     return "", "missing"
 
@@ -79,7 +129,11 @@ class VercelBlobStorage:
     """Adaptador do Vercel Blob (SDK `vercel`, importado só quando usado). Acesso sempre privado."""
 
     def __init__(self, token: str):
-        self._token = token
+        # Nunca aceitar token vazio/None: o SDK, sem token explícito (None), procura `BLOB_READ_WRITE_TOKEN` no
+        # ambiente — e isso poderia ser o Blob de produção. O token do estágio é sempre passado explicitamente.
+        if not isinstance(token, str) or not token.strip():
+            raise StorageConfigError("Token do Blob ausente: o armazenamento não pode ser aberto sem credencial explícita.")
+        self._token = token.strip()
 
     def _client(self):
         from vercel.blob import AsyncBlobClient
