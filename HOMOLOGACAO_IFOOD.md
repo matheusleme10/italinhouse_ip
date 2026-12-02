@@ -1,0 +1,157 @@
+# Homologação iFood — módulo Catalog (restaurantes) e critérios aplicáveis do Merchant
+
+Versão 1 · 02/12/2026 · branch `dev/login-individual-ifood-oficial` · somente Preview/desenvolvimento, **nunca produção**.
+
+Documentação oficial usada: [Catalog – homologação](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/homologation), [Catalog – endpoints](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints) e [categorias de homologação](https://developer.ifood.com.br/en-US/docs/getting-started/homologation/categories). Onde o guia e o OpenAPI oficial divergem, o código segue o **OpenAPI** (seção 7).
+
+---
+
+## 1. Por que o catálogo vinha com 3 categorias e 0 itens
+
+**Causa raiz: o portal pedia os itens com o parâmetro antigo.** A leitura enviava `include_items=true`, que o iFood marcou como *deprecated*; o parâmetro vigente é `includeItems=true`. Com o nome antigo o iFood responde `200` com as categorias e **sem** a lista de itens — parecia um catálogo vazio, mas era leitura incompleta.
+
+Correção (commit `64e486a`): a leitura usa `includeItems=true`, confere categoria por categoria e a tela ganhou o botão **Diagnosticar leitura do catálogo**, que separa os casos:
+
+| Veredito | Significado | Cor |
+|---|---|---|
+| `has_items` / `ok` | itens lidos corretamente | verde |
+| `empty_catalog` | o iFood respondeu sem erro e sem itens: catálogo **realmente vazio** | amarelo |
+| `no_categories` | catálogo sem categorias | amarelo |
+| `items_not_embedded` / `legacy_param_only` / `products_without_items` | resposta sem os itens embutidos (parser/parâmetro) | amarelo |
+| `read_error` | **falha de leitura** (HTTP/timeout), não catálogo vazio | vermelho |
+
+A resposta do diagnóstico traz cada tentativa (`categories?includeItems=true` e a variante antiga, lado a lado, com contagem de categorias/itens). **Se, depois da correção, a loja de teste continuar com 0 itens, o catálogo está de fato vazio** — é o esperado antes de criar os itens da homologação (seção 4, vídeos 2 e 3).
+
+---
+
+## 2. Segurança (o que protege a loja e a produção)
+
+Toda escrita passa por estas travas **no backend**, nesta ordem, antes de qualquer chamada ao iFood (a tela só reflete o estado):
+
+1. administrador autenticado (rotas `/api/ifood/official/homologation/*`);
+2. ambiente do deploy ∈ {`preview`, `development`} — `production` e ambiente desconhecido são **bloqueados**;
+3. `IFOOD_WRITES_ENABLED=true` (desligada por padrão);
+4. `IFOOD_TEST_MERCHANT_ID` definido **e igual** à loja da requisição (UUID validado) — nenhuma outra loja aceita escrita;
+5. autorização explícita por operação: cabeçalho `X-Portal-Confirm-Write` = ID da loja, enviado pela tela **somente depois** do diálogo "Confirmar e executar" (o botão Cancelar vem focado; Esc cancela). O cabeçalho também força a pré-verificação CORS e barra requisições forjadas de outros sites.
+
+Também: validação local antes de enviar (título ≤ 100, descrição ≤ 500, preço > 0, status/UUID/limites), **auditoria de toda operação** (inclusive as negadas e as reprovadas na validação), credenciais nunca em resposta/log/auditoria, retry apenas para 5xx/timeout/429 (nunca 4xx), nenhuma alteração no banco de dados nem na fonte do dashboard, e camada de armazenamento/hospedagem portátil para AWS (`backend/storage.py`, `backend/hosting.py`).
+
+**Para liberar as escritas no Preview (decisão sua, nada disso foi ligado):** na Vercel, escopo **Preview apenas**, defina `IFOOD_WRITES_ENABLED=true` e `IFOOD_TEST_MERCHANT_ID=<UUID da loja de teste>`; refaça o deploy do Preview. Em Produção essas variáveis não devem existir (mesmo que existissem, a trava 2 bloqueia). Ao terminar a homologação, remova-as.
+
+Auditoria: eventos `ifood_write_audit` (início/fim/negado, sem corpo) no log do servidor + um arquivo privado por operação em `ifood-audit/AAAAMMDD/HHMMSS-<opId>.json` (aba **Registro e evidências → Carregar auditoria do servidor**).
+
+---
+
+## 3. Como usar a interface
+
+Aba administrativa **API iFood** → selecione a loja de teste → role até o painel **Homologação do Catalog** (aparece quando a conexão está configurada). Abas do painel: **Estado e travas · Categorias · Itens e adicionais · Preço e disponibilidade · Idiomas · Lotes · Cenários de erro · Merchant · Registro e evidências**.
+
+- Um relógio com a **data e hora do computador** fica visível no painel (exigência dos vídeos).
+- Cada formulário mostra um cartão de resultado: sucesso, "não executado" (barrado pelo portal, com os campos) ou recusa do iFood (HTTP, código, mensagem).
+- **Registro e evidências → Baixar evidências (JSON)** gera `evidencias-homologacao-ifood-AAAAMMDD-HHMMSS.json` (operação, horário, HTTP, duração, `opId`; sem token/credencial).
+
+---
+
+## 4. Matriz de requisitos — Catalog
+
+Legenda de evidência: **V** = vídeo com data/hora do computador visível · **J** = JSON de evidências · **A** = registro de auditoria do servidor.
+
+| ID | Requisito oficial | Funcionalidade implementada | Procedimento de teste (aba) | Evidência |
+|---|---|---|---|---|
+| C-01 | Autenticação OAuth2 (client_credentials), token renovado | `IFoodApi`/`transport.py`; token em memória, renovado 1× em 401 e a escrita repetida | Cartões de conexão no topo da aba → "Testar conexão novamente" | V (já validado no Preview) |
+| C-02 | `GET catalogs` | `GET /official/merchants/{id}/catalogs`; seletor de catálogo com `context[]` | Selecionar a loja de teste e abrir a lista de catálogos | V |
+| C-03 | `GET` categorias com itens (listagem) | Leitura com `includeItems=true`; tabela de itens; **Diagnosticar leitura do catálogo** | Carregar o catálogo; clicar em diagnosticar | V; J não se aplica (leitura) |
+| C-04 | Criar categoria (`POST …/categories`) | `Homologation.create_category`; rota `POST …/catalogs/{catalogId}/categories` | **Categorias** → nome + status → Criar | V, J, A |
+| C-05 | Atualizar categoria (`PATCH …/categories/{id}`) | `update_category` (só os campos preenchidos) | **Categorias** → escolher categoria → alterar nome/ordem/status | V, J, A |
+| C-06 | Criar item simples (título, descrição, preço) e consultá-lo | `upsert_item` → `PUT /items` (item+produto, UUID v4 gerados, `externalCode` único); leitura `GET items/{id}/flat` | **Itens e adicionais** → "Exemplo: produto simples" → Enviar → **Consultar item no iFood** | V, J, A |
+| C-07 | Item com **≥ 2 grupos de adicionais**, preços e limites de seleção (mín./máx.) | Editor de grupos (nome, tipo, mín., máx., opções com preço); validação `mín. ≤ máx.` e `mín. ≤ nº de opções` (adicional grátis é aceito) | **Itens e adicionais** → "Exemplo: com 2 grupos de adicionais" → Enviar → Consultar | V, J, A |
+| C-08 | Qualidade: título ≤ 100, descrição ≤ 500, preço numérico > 0, status `AVAILABLE`/`UNAVAILABLE`, erros claros | Contadores na tela + validação local (422 `validation` com os campos) antes de enviar | **Cenários de erro → Validações locais** (título 101, descrição 501, preço 0/negativo/texto, status inválido, min>max, ID inválido) | V, J (registradas como "não executado") |
+| C-09 | Alterar preço e **propagação ≤ 2 s** | `set_item_price` → `PATCH /items/price`; confere por leitura até 2 s (a cada 0,4 s) e informa `matched`, tentativas, `elapsedMs`, `withinBudget` | **Preço e disponibilidade** → item → preço → "Alterar preço…" | V (mensagem "Confirmado no iFood em N ms"), J, A |
+| C-10 | Pausar e reativar produto | `set_item_status` → `PATCH /items/status` | **Preço e disponibilidade** → "Pausar (geral)…" e depois "Reativar (geral)…" | V, J, A |
+| C-11 | Preço/disponibilidade **por contexto de venda** (DEFAULT, WHITELABEL, INDOOR); preços distintos por canal | Grade de contextos em item, preço e status (`contextModifiers` no item; `priceByCatalog`/`statusByCatalog` nos PATCH); verificação por contexto | **Preço e disponibilidade** → preencher 2 contextos com valores diferentes → conferir pelo Consultar | V, J, A |
+| C-12 | Adicionais: preço e disponibilidade da opção | `set_option_price`/`set_option_status` → `PATCH /options/price`, `/options/status` | **Preço e disponibilidade → Adicional (opção de um grupo)** | V, J, A |
+| C-13 | Idiomas pt-BR, es-CO, en-US: acentuação, 50+ caracteres, **preço por idioma** | `upsert_languages`: 3 itens (nome, descrição e preço próprios; `externalCode` com sufixo do idioma); texto normalizado em NFC/UTF-8; todos validados **antes** do primeiro envio | **Idiomas** → "Preencher exemplo (3 idiomas)" → escolher categoria → Enviar | V, J, A |
+| C-14 | Alteração **em lote** de preço/status; 100+ itens em ≤ 10 s | `batch_update` → `PATCH /products/price\|status` (até 500 linhas; recurso ITEM e, opcional, OPTION; contexto opcional) + acompanhamento `GET /batch/{batchId}` (consulta a cada 1 s, estado `batchStatus`, falhas por produto) | **Lotes** → "Preencher com os itens carregados" → Enviar lote → acompanhar até "concluído" (a tela mostra os segundos) | V, J, A |
+| C-15 | Erro de item **inexistente** (404 `NOT_FOUND`) | Cenário `item_not_found` (PATCH status em UUID inexistente); o erro do iFood é o resultado esperado e aparece com HTTP/código/mensagem | **Cenários de erro** → "Item inexistente" | V, J, A |
+| C-16 | **Campos obrigatórios ausentes** (400 `VALIDATION_ERROR`) | Cenário `missing_fields` | **Cenários de erro** → "Campos obrigatórios ausentes" | V, J, A |
+| C-17 | **Preço inválido** (400) | Cenário `invalid_price` (preço −1; exige categoria) | **Cenários de erro** → "Preço inválido" | V, J, A |
+| C-18 | **JSON inválido** (400) | Cenário `invalid_json` (corpo truncado de propósito) | **Cenários de erro** → "JSON inválido" | V, J, A |
+| C-19 | **Conflito** de código externo (409 `CONFLICT`) | Cenário `duplicate_external_code` (exige categoria e o `externalCode` de um item existente) | **Cenários de erro** → "Código externo duplicado" | V, J, A |
+| C-20 | Tratamento de erros: `CONFLICT`/`NOT_FOUND`/`VALIDATION_ERROR` com mensagem clara; retry só p/ 5xx/timeout/429 com backoff; `Retry-After`; timeout ≤ 30 s | Erros do portal tipados (`validation` 422, `rejected` 422, `conflict` 409, `not_found` 404, `not_allowed` 403…) mantendo código e mensagem do iFood; backoff exponencial (3 tentativas), respeita `Retry-After`, 4xx nunca repete; orçamento total 25 s | Coberto por testes automatizados (seção 6); na tela, qualquer recusa mostra HTTP + código + mensagem | J, testes |
+
+### Merchant (critérios aplicáveis)
+
+| ID | Requisito oficial | Funcionalidade implementada | Procedimento de teste (aba) | Evidência |
+|---|---|---|---|---|
+| M-01 | Autenticação e erro 401 (sem token/token inválido) | Token OAuth2 por requisição; 401 → renova o token 1× e repete; falha final vira erro claro | 401 forçado não é demonstrável pela tela (o portal sempre envia token válido): evidência = teste automatizado `test_expired_token_is_renewed_once_and_the_write_repeated` | Teste (confirmar com o analista se aceita) |
+| M-02 | `GET merchants` (page/size), `GET merchants/{id}`, `GET status` (OPEN/CLOSED) | Leituras já existentes da aba API iFood (lista de lojas, detalhes, status e interrupções da loja) | Selecionar a loja de teste e mostrar os dados/status carregados | V |
+| M-03 | Criar **interrupção** (`POST …/interruptions`, 201), duração ≤ 7 dias | `create_interruption`; datas convertidas para UTC; atalhos 1 h, 2 h, 24 h, 7 dias; limite de 7 dias validado | **Merchant → Criar interrupção** | V, J, A |
+| M-04 | Consultar interrupções (`GET`) e **remover** (`DELETE`, 204) | Lista da loja + botão remover (com confirmação) | **Merchant → Interrupções da loja** → Atualizar lista → remover | V, J, A |
+| M-05 | Interrupção sobreposta → 409 | Erro do iFood exibido como "Conflito no iFood (HTTP 409, código InterruptionOverlap)" | Criar duas interrupções no mesmo intervalo | V, J |
+| M-06 | `GET`/`PUT opening-hours` (PUT **substitui** todos os turnos) | `put_opening_hours`: turnos por dia (`09:00-14:00, 18:00-23:00`), sem passar da meia-noite; aviso "SUBSTITUI todos os horários"; leitura de volta | **Merchant → Horários de funcionamento** → Carregar horários atuais → alterar → Substituir horários… | V, J, A |
+| M-07 | Erros 400/401/403/409/429 (`Retry-After`)/500 | Mesmo tratamento de C-20 | Testes automatizados; na tela, recusas mostram HTTP + código | Testes, J |
+
+---
+
+## 5. Roteiro de gravação dos vídeos (ordem sugerida)
+
+Mantenha o relógio do computador visível (o painel também exibe um). Um vídeo por cenário, como o iFood pede; baixe o JSON de evidências ao final de cada bloco.
+
+1. **Estado e travas** — mostrar as travas verdes (Preview, flag, loja de teste) e o diagnóstico de leitura do catálogo (C-02, C-03).
+2. **Categorias** — criar e atualizar (C-04, C-05).
+3. **Item simples** — criar e consultar no iFood (C-06).
+4. **Item com 2 grupos de adicionais** — preços e limites; consultar (C-07).
+5. **Preço** — alterar e mostrar "Confirmado no iFood em N ms" (≤ 2 s) (C-09).
+6. **Pausar/reativar** (C-10) e **adicional** (C-12).
+7. **Contextos de venda** — preços/status distintos por DEFAULT/WHITELABEL/INDOOR (C-11).
+8. **Idiomas** — pt-BR, es-CO e en-US com acentos e preços próprios (C-13).
+9. **Lote** — 100+ produtos, mostrando os segundos até "concluído" (C-14).
+10. **Cenários de erro** — os cinco cenários e as validações locais (C-08, C-15 a C-19).
+11. **Merchant** — interrupção (criar, sobrepor, remover) e horários (M-03 a M-06), mais leituras de loja/status (M-02).
+
+Antes de gravar, confirme com o Matheus qual será a loja de teste e que a flag foi ligada no Preview.
+
+---
+
+## 6. Testes automatizados
+
+| Suíte | Arquivo | Cobertura |
+|---|---|---|
+| Diagnóstico de leitura | `tests/test_ifood_catalog_diagnosis.py` | `includeItems`, vazio × falha de leitura, todas as categorias (inclusive vazias) |
+| Backend de escrita (≈ 250 testes) | `tests/test_ifood_catalog_homologation.py` | travas na ordem, bloqueio antes de qualquer rede, validação (título/descrição/preço/status/UUID/limites), corpos do contrato, categoria/item/grupos/contextos/idiomas/lote/Merchant, verificação ≤ 2 s e relato quando passa disso, cenários de erro, retry/backoff/`Retry-After`/timeout/renovação de token, auditoria (inclui falha de armazenamento), nenhuma credencial em erro/auditoria/log, **só a loja de teste chega ao iFood**, rotas (admin, produção bloqueada, flag, confirmação) |
+| Interface | `tests/js/ifood-homologation.test.mjs` | cabeçalho de confirmação só nas escritas, corpos e parsers (item, grupos, contextos, lote, horários, datas UTC), mensagens de erro, andamento do lote, evidências (horário do computador, sem segredo), render dos formulários (escrita travada sem permissão), diálogo de confirmação e diagnóstico |
+
+Resultado da última execução (02/12/2026): **660 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **28 testes JS** passando; `vite build` sem erros. Comandos:
+
+```
+python -m pytest -q
+npm run test:js
+npm run build
+```
+
+Todos usam HTTP simulado: **nenhuma chamada real ao iFood é feita pelos testes**.
+
+---
+
+## 7. Pontos para confirmar com o analista do iFood (e riscos conhecidos)
+
+1. **`PATCH /items/price` e `/items/status`** estão marcados como *deprecated* no OpenAPI, mas são os citados nos critérios de homologação; foram usados como no critério. Se o analista rejeitar, o plano B já existe na tela: a aba **Lotes** altera preço/status de um único produto com `PATCH /products/price|status` (uma linha), sem nova programação.
+2. **Divergências guia × OpenAPI** (seguimos o OpenAPI): posição de `min`/`max` (no grupo de adicionais), caminho de categorias e formato do lote (`batchId` + `GET /batch/{id}` com `batchStatus`).
+3. **Não aplicável a restaurantes sem pizza/combos:** template `PIZZA` (categorias criadas com `DEFAULT`), combos e multi-catálogo. Se o iFood exigir algum desses para a loja, é um acréscimo isolado.
+4. **Não implementado (fora da lista pedida):** agenda de disponibilidade do **item** (`shifts` do item) e "concorrência" (duas escritas simultâneas). Confirmar se a categoria de homologação cobra esses pontos.
+5. **100+ itens em ≤ 10 s (C-14):** exige que a loja de teste tenha 100 ou mais produtos; o portal **não cria produtos em massa** (fora do escopo). Se a loja tiver menos, demonstrar com o que existir e alinhar com o analista.
+6. **401/429/500 reais (M-01, M-07):** não há como provocá-los com segurança pela tela; a evidência é por teste automatizado e pelos logs. Confirmar se o iFood aceita.
+7. **Cliente legado `backend/ifood_client.py`** (usado pela extração/scripts antigos) ainda envia `include_items`. Foi mantido intacto para não mexer na fonte atual do dashboard; vale migrá-lo para `includeItems` numa tarefa à parte.
+8. **Processo (Food):** abrir o ticket de homologação no portal do desenvolvedor, anexar os vídeos (cada um com data/hora do computador) e este documento; o iFood costuma responder em até 5 dias úteis.
+
+---
+
+## 8. Referência rápida de rotas (todas exigem administrador)
+
+Leitura: `GET /api/ifood/official/homologation/status` · `/audit` · `/merchants/{id}/items/{itemId}` · `/merchants/{id}/batch/{batchId}` · `/merchants/{id}/interruptions` · `/merchants/{id}/opening-hours`.
+
+Escrita (exigem as 5 travas + `X-Portal-Confirm-Write`): `POST …/catalogs/{catalogId}/categories` · `PATCH …/catalogs/{catalogId}/categories/{categoryId}` · `PUT …/items` · `POST …/items/languages` · `PATCH …/items/{itemId}/price|status` · `PATCH …/options/{optionId}/price|status` · `POST …/batch/{price|status}` · `POST …/error-scenarios/{nome}` · `POST …/interruptions` · `DELETE …/interruptions/{id}` · `PUT …/opening-hours` (prefixo `/api/ifood/official/homologation/merchants/{merchantId}`).
+
+Diagnóstico de leitura: `GET /api/ifood/official/merchants/{id}/catalog/diagnostics`.
+
+Arquivos principais: `backend/ifood_api/{homologation,catalog_model,routes_write,audit}.py` · `src/pages/IFoodHomologation{Panel,Forms}.jsx` · `src/utils/ifood-homologation.js`.
