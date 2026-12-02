@@ -27,6 +27,8 @@ export const ifoodApi = {
     const query = params.toString();
     return get(`/merchants/${enc(id)}/catalog${query ? `?${query}` : ''}`);
   },
+  // Somente leitura: separa "catálogo vazio" de "falha de leitura" e mostra a ESTRUTURA (nunca valores) das respostas do iFood.
+  diagnostics: (id, catalogId) => get(`/merchants/${enc(id)}/catalog/diagnostics${catalogId ? `?catalogId=${enc(catalogId)}` : ''}`),
 };
 
 // Mensagens em português para cada tipo de falha devolvido pelo servidor (`detail.code`).
@@ -42,6 +44,21 @@ const ERROR_TEXT = {
   invalid_response: 'Resposta inesperada do iFood.',
   bad_request: 'Requisição recusada pelo iFood ou identificador inválido.',
   not_allowed: 'Esta loja não está liberada para consulta neste ambiente.',
+  validation: 'Os dados enviados foram recusados pelo portal.',
+  rejected: 'O iFood recusou os dados enviados.',
+  conflict: 'Conflito no iFood (o registro já existe ou se sobrepõe a outro).',
+};
+
+// Veredito do diagnóstico de leitura do catálogo (rota /catalog/diagnostics e `snapshot.diagnosis`).
+export const DIAGNOSIS = {
+  has_items: { tone: 'ok', label: 'Itens lidos com sucesso' },
+  ok: { tone: 'ok', label: 'Leitura correta (parâmetro includeItems)' },
+  empty_catalog: { tone: 'warn', label: 'Catálogo realmente vazio: o iFood respondeu sem erro e não há itens' },
+  no_categories: { tone: 'warn', label: 'O catálogo não possui categorias' },
+  read_error: { tone: 'bad', label: 'Falha na leitura dos itens (o catálogo pode não estar vazio)' },
+  items_not_embedded: { tone: 'warn', label: 'O iFood não embutiu os itens nas categorias; a leitura por categoria os encontrou' },
+  legacy_param_only: { tone: 'warn', label: 'Só o parâmetro antigo (deprecated) devolveu itens' },
+  products_without_items: { tone: 'warn', label: 'Há produtos cadastrados, mas nenhum item vendável associado a categorias' },
 };
 
 export function describeError(result, fallback = 'Não foi possível consultar a API do iFood.') {

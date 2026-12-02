@@ -76,6 +76,16 @@ def test_categories_are_requested_with_includeItems_and_items_come_back():
     assert not any(c.path.endswith("/items") for c in fake.calls)       # nenhuma consulta extra quando os itens vieram embutidos
 
 
+def test_snapshot_lists_every_category_even_the_empty_ones():
+    """A tela de homologação precisa das categorias vazias (é nelas que se cria o primeiro item)."""
+    fake = base_fake()
+    fake.on("GET", CATS_PATH, lambda c: httpx.Response(200, json=categories("includeItems" in c.query)))
+    rt, _ = make_runtime(fake)
+    snap = run(rt.reader.catalog_snapshot(TEST_MERCHANT))
+    assert [(c["id"], c["name"], c["items"]) for c in snap["categories"]] == [(CATEGORY, "Lanches", 1), (C2, "Bebidas", 0)]
+    assert snap["categories"][0]["status"] == "AVAILABLE" and snap["categories"][1]["index"] == 1
+
+
 def test_deprecated_param_alone_reproduces_the_symptom():
     """Reprodução do relato: com o parâmetro antigo, 3 categorias e 0 itens (aqui 2 categorias)."""
     fake = base_fake()

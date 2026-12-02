@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AVAILABILITY, AVAILABILITY_ORDER, SCOPE_LABEL, countByAvailability, describeError, filterItems, formatDuration,
+  AVAILABILITY, AVAILABILITY_ORDER, DIAGNOSIS, SCOPE_LABEL, countByAvailability, describeError, filterItems, formatDuration,
   formatPrice, ifoodApi, reasonsSourceLabel, summarizeReasons,
 } from '../utils/ifood-official.js';
+import { IFoodHomologationPanel } from './IFoodHomologationPanel.jsx';
+
+const MODE_LABEL = { read_only: 'somente leitura', homologation: 'homologação (escrita só na loja de teste)' };
 
 const KIND_FILTERS = [
   ['unavailable', 'Todos os indisponíveis'], ['manual_pause', AVAILABILITY.manual_pause.label], ['temporary', AVAILABILITY.temporary.label],
@@ -26,7 +29,7 @@ export function ConnectionCards({ status, auth, merchants, selected }) {
         <small>Conexão com a API oficial</small>
         {!status ? <strong className="access-date">Verificando…</strong>
           : <strong className="access-date"><Status tone={configured ? 'ok' : 'bad'}>{configured ? 'Credenciais configuradas' : 'Credenciais ausentes'}</Status></strong>}
-        <small>{status ? `Servidor: ${status.baseHost || '—'} · modo ${status.mode === 'read_only' ? 'somente leitura' : status.mode}` : ' '}</small>
+        <small>{status ? `Servidor: ${status.baseHost || '—'} · modo ${MODE_LABEL[status.mode] || status.mode}` : ' '}</small>
       </article>
       <article>
         <small>Autenticação (OAuth2)</small>
@@ -42,8 +45,10 @@ export function ConnectionCards({ status, auth, merchants, selected }) {
       </article>
       <article>
         <small>Operações de escrita</small>
-        <strong className="access-date"><Status tone="ok">Desabilitadas</Status></strong>
-        <small>Pausar/reativar não existem nesta versão</small>
+        {status?.writesEnabled
+          ? <strong className="access-date"><Status tone="warn">Homologação (loja de teste)</Status></strong>
+          : <strong className="access-date"><Status tone="ok">Desabilitadas</Status></strong>}
+        <small>{status?.writesEnabled ? 'Só na loja de teste, com confirmação a cada operação; bloqueadas em produção' : 'Nenhuma escrita é possível neste ambiente'}</small>
       </article>
     </div>
   );
@@ -84,6 +89,35 @@ export function CatalogsPanel({ catalogs, selectedId, onSelect }) {
           );
         })}</tbody>
       </table>{!catalogs.length && <div className="access-empty">Nenhum catálogo retornado.</div>}</div>
+    </section>
+  );
+}
+
+// Diferencia "catálogo realmente vazio" de "falha na leitura": o iFood respondeu sem erro e sem itens x a leitura falhou.
+export function DiagnosisBanner({ diagnosis }) {
+  if (!diagnosis) return null;
+  const meta = DIAGNOSIS[diagnosis.verdict] || { tone: 'warn', label: diagnosis.verdict };
+  return <div className={`ifo-result ifo-result-${meta.tone}`} role="status"><strong>{meta.label}</strong><p>{diagnosis.message}</p></div>;
+}
+
+export function DiagnosticsPanel({ report }) {
+  if (!report) return null;
+  const meta = DIAGNOSIS[report.verdict] || { tone: 'warn', label: report.verdict };
+  return (
+    <section className="access-table-card ifo-block">
+      <header className="access-section-heading"><div><h2>Diagnóstico da leitura do catálogo</h2><p>{meta.label}</p></div></header>
+      <p className="ifo-muted">{report.message}</p>
+      <div className="access-table-wrap"><table className="access-table">
+        <thead><tr><th>Consulta ao iFood</th><th>Resultado</th><th>Categorias</th><th>Itens / registros</th></tr></thead>
+        <tbody>{report.steps.map((step, index) => (
+          <tr key={`${step.name}-${index}`}>
+            <td><code>{step.name}</code></td>
+            <td>{step.ok ? <span className="ifo-badge ifo-ok">OK</span> : <span className="ifo-badge ifo-manual">{step.error || 'erro'}</span>}{step.message ? <small>{step.message}</small> : null}</td>
+            <td>{step.categories ?? '—'}</td><td>{step.items ?? step.count ?? '—'}</td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+      <p className="ifo-muted">Somente a estrutura das respostas é considerada; nenhum valor do cardápio é copiado para este relatório.</p>
     </section>
   );
 }
@@ -150,7 +184,8 @@ export function ItemsTable({ items }) {
   );
 }
 
-// Administração da API oficial do iFood — SOMENTE LEITURA. Nenhum botão altera o iFood; nada aqui grava no banco.
+// Administração da API oficial do iFood. A consulta (conexão, lojas, catálogo, disponibilidade) é somente leitura; as escritas
+// de homologação ficam no painel próprio (IFoodHomologationPanel), travadas no servidor para a loja de teste. Nada aqui grava no banco.
 export function IFoodOfficialPage() {
   const [status, setStatus] = useState(null);
   const [auth, setAuth] = useState(null);
@@ -164,6 +199,7 @@ export function IFoodOfficialPage() {
   const [busy, setBusy] = useState({});
   const [kind, setKind] = useState('unavailable');
   const [query, setQuery] = useState('');
+  const [report, setReport] = useState(null);
 
   const setErr = (key, value) => setErrors((prev) => ({ ...prev, [key]: value }));
   const setBusyKey = (key, value) => setBusy((prev) => ({ ...prev, [key]: value }));
@@ -191,7 +227,7 @@ export function IFoodOfficialPage() {
   useEffect(() => {
     if (!merchantId) return undefined;
     let alive = true;
-    setOverview(null); setCatalogs(null); setSnapshot(null); setCatalogId(''); setErr('overview', ''); setErr('catalogs', '');
+    setOverview(null); setCatalogs(null); setSnapshot(null); setCatalogId(''); setReport(null); setErr('overview', ''); setErr('catalogs', '');
     ifoodApi.merchant(merchantId).then((r) => { if (alive) { if (r.ok) setOverview(r.data); else setErr('overview', describeError(r)); } });
     ifoodApi.catalogs(merchantId).then((r) => { if (alive) { if (r.ok) setCatalogs(r.data.catalogs || []); else setErr('catalogs', describeError(r)); } });
     return () => { alive = false; };
@@ -203,6 +239,14 @@ export function IFoodOfficialPage() {
     const r = await ifoodApi.catalog(merchantId, { catalogId: id || undefined, refresh });
     if (r.ok) { setSnapshot(r.data); setCatalogId(r.data.catalog?.catalogId || id || ''); } else setErr('catalog', describeError(r));
     setBusyKey('catalog', false);
+  }, [merchantId, catalogId]);
+
+  const diagnose = useCallback(async () => {
+    if (!merchantId) return;
+    setBusyKey('diagnose', true); setErr('diagnose', '');
+    const r = await ifoodApi.diagnostics(merchantId, catalogId || undefined);
+    if (r.ok) setReport(r.data); else setErr('diagnose', describeError(r));
+    setBusyKey('diagnose', false);
   }, [merchantId, catalogId]);
 
   const selected = useMemo(() => (merchants || []).find((m) => m.id === merchantId) || null, [merchants, merchantId]);
@@ -220,7 +264,9 @@ export function IFoodOfficialPage() {
         <button type="button" onClick={() => connect(true)} disabled={busy.connect}>{busy.connect ? 'Verificando…' : 'Testar conexão novamente'}</button>
       </header>
 
-      <div className="av2-banner" role="status"><strong>Modo somente leitura.</strong> Nenhuma operação de escrita no iFood está habilitada: não é possível pausar, reativar nem editar itens por aqui.</div>
+      {status?.writesEnabled
+        ? <div className="av2-banner" role="status"><strong>Modo homologação.</strong> As escritas no iFood estão habilitadas somente para a loja de teste (nunca em produção). Cada operação pede confirmação explícita e fica auditada; as demais lojas continuam somente leitura.</div>
+        : <div className="av2-banner" role="status"><strong>Modo somente leitura.</strong> Nenhuma operação de escrita no iFood está habilitada neste ambiente: não é possível criar, pausar, reativar nem editar itens por aqui.</div>}
       {anyError.map((message) => <div key={message} className="identity-error" role="alert">{message}</div>)}
 
       <ConnectionCards status={status} auth={auth} merchants={merchants} selected={selected} />
@@ -241,10 +287,18 @@ export function IFoodOfficialPage() {
         <div className="ifo-actions">
           <button type="button" className="ifo-primary" onClick={() => loadCatalog(catalogId, false)} disabled={busy.catalog}>{busy.catalog ? 'Consultando o iFood…' : snapshot ? 'Recarregar catálogo' : 'Carregar produtos, adicionais e disponibilidade'}</button>
           {snapshot && <button type="button" className="ifo-link" onClick={() => loadCatalog(catalogId, true)} disabled={busy.catalog}>Ignorar cache (nova consulta)</button>}
+          <button type="button" className="ifo-secondary" onClick={diagnose} disabled={busy.diagnose}>{busy.diagnose ? 'Diagnosticando…' : 'Diagnosticar leitura do catálogo'}</button>
           {snapshot?.cached && <small className="ifo-muted">Resultado em cache de poucos segundos.</small>}
         </div>
       )}
       {snapshot?.warnings?.length > 0 && <div className="av2-banner" role="status">{snapshot.warnings.join(' · ')}</div>}
+      <DiagnosisBanner diagnosis={snapshot?.diagnosis} />
+      <DiagnosticsPanel report={report} />
+
+      {merchantId && catalogs && status?.configured && (
+        <IFoodHomologationPanel merchantId={merchantId} merchantName={selected?.name} catalogs={catalogs} catalogId={catalogId} snapshot={snapshot}
+          onReloadCatalog={() => loadCatalog(catalogId, true)} />
+      )}
 
       {snapshot && (
         <>

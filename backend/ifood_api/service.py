@@ -422,10 +422,16 @@ class IFoodReader:
         for i in items_out:
             by_kind[i["availability"]] += 1
         unavailable = [i for i in items_out if i["availability"] != av.AVAILABLE]
+        per_category: dict[Any, int] = {}
+        for i in items_out:
+            per_category[i["categoryId"]] = per_category.get(i["categoryId"], 0) + 1
         return {
             "merchantId": mid,
             "catalog": {"catalogId": catalog.get("catalogId"), "context": catalog.get("context") or catalog.get("catalogContext"),
                         "status": catalog.get("status")},
+            # Todas as categorias (inclusive as vazias): a tela de homologação precisa delas para criar itens e atualizar categorias.
+            "categories": [{"id": c.get("id"), "name": c.get("name") or "Sem nome", "status": c.get("status"), "index": c.get("index"),
+                            "externalCode": c.get("externalCode"), "items": per_category.get(c.get("id"), 0)} for c in categories],
             "summary": {"categories": len(categories), "items": len(items_out), "unavailableItems": len(unavailable),
                         "byAvailability": by_kind,
                         "pausedOptions": sum(g["pausedOptions"] for i in items_out for g in i["optionGroups"]),
