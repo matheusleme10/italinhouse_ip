@@ -140,6 +140,19 @@ test('lote: limite de 500, recursos e contexto', () => {
   assert.equal('catalogContext' in h.buildBatchBody({ text: 'A;1', kind: 'price', catalogContext: '' }).body, false);
 });
 
+test('andamento do lote segue o contrato oficial (batchStatus + results)', () => {
+  assert.deepEqual([h.batchState({ batchStatus: 'PROCESSING' }).done, h.batchState({ batchStatus: 'PROCESSING' }).ok], [false, true]);
+  assert.match(h.batchState({ batchStatus: 'PROCESSING' }).label, /processamento/);
+  const complete = h.batchState({ batchStatus: 'COMPLETED', results: [{ resourceId: 'a', result: 'SUCCESS' }, { resourceId: 'b', result: 'SUCCESS' }] });
+  assert.deepEqual([complete.done, complete.ok, complete.total, complete.failures], [true, true, 2, 0]); assert.match(complete.label, /concluído \(2/);
+  const partial = h.batchState({ batchStatus: 'COMPLETED', results: [{ resourceId: 'a', result: 'SUCCESS' }, { resourceId: 'b', result: 'FAILED', failureReason: 'PRODUCT_NOT_FOUND' }] });
+  assert.deepEqual([partial.done, partial.ok, partial.failures], [true, false, 1]); assert.match(partial.label, /1 falha\(s\) em 2/);
+  assert.deepEqual([h.batchState({ batchStatus: 'NONEXISTENT_BATCH' }).done, h.batchState({ batchStatus: 'NONEXISTENT_BATCH' }).ok], [true, false]);
+  assert.match(h.batchState({ batchStatus: 'WRONG_BATCH_SIZE' }).label, /tamanho/);
+  assert.equal(h.batchState({ status: 'DONE' }).done, true);                                                    // tolera o formato antigo
+  assert.deepEqual([h.batchState(null).done, h.batchState({}).done], [false, false]);                          // sem estado = ainda consultando
+});
+
 test('preenchimento do lote a partir dos itens carregados', () => {
   const items = Array.from({ length: 120 }, (_, i) => ({ productId: `p${i}`, price: 10 }));
   items.push({ productId: '', price: 5 }, { productId: 'sem-preco', price: null });

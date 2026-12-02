@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatPrice } from '../utils/ifood-official.js';
 import {
-  CONTEXTS, GROUP_TYPES, LIMITS, LOCALES, PLACEHOLDER_UUID, SCENARIOS, WEEK_DAYS, batchTextFromItems, buildBatchBody, buildCategoryBody,
+  CONTEXTS, GROUP_TYPES, LIMITS, LOCALES, PLACEHOLDER_UUID, SCENARIOS, WEEK_DAYS, batchState, batchTextFromItems, buildBatchBody, buildCategoryBody,
   buildInterruptionBody, buildItemBody, buildLanguagesBody, buildOpeningHoursBody, buildPriceBody, buildStatusBody, describeHandled,
   emptyContexts, emptyGroup, emptyItemForm, emptyLanguages, exampleItemWithGroups, exampleLanguages, exampleSimpleItem, homologationApi,
   localInputValue, openingHoursToText, summarizeFlat, verificationText,
@@ -394,9 +394,9 @@ export function BatchTab({ ctx }) {
     for (let attempt = 1; attempt <= 20 && alive.current; attempt += 1) {
       last = await homologationApi.batch(merchantId, batchId);
       const data = last.ok ? last.data : last.data?.detail || null;
-      const done = last.ok && /(DONE|FINISH|COMPLET|SUCCESS|FAIL|ERROR)/i.test(String(data?.status ?? data?.state ?? ''));
-      if (alive.current) setPoll({ batchId, attempt, elapsedMs: Date.now() - started, ok: last.ok, data, done });
-      if (done || !last.ok) break;
+      const state = last.ok ? batchState(data) : { done: false, ok: false, label: 'falha na consulta' };
+      if (alive.current) setPoll({ batchId, attempt, elapsedMs: Date.now() - started, ok: last.ok && state.ok, data, done: state.done, label: state.label });
+      if (state.done || !last.ok) break;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     if (last) ctx.record(`Andamento do lote ${batchId}`, last, { batchId });
@@ -435,7 +435,7 @@ export function BatchTab({ ctx }) {
       </div>
       {poll && (
         <div className={`ifo-result ifo-result-${poll.ok ? (poll.done ? 'ok' : 'warn') : 'bad'}`} role="status">
-          <header><strong>Lote {poll.batchId}</strong><small>{poll.done ? 'concluído' : poll.ok ? 'em andamento' : 'falha na consulta'}</small><small>{Math.round(poll.elapsedMs / 100) / 10} s · consulta {poll.attempt}</small></header>
+          <header><strong>Lote {poll.batchId}</strong><small>{poll.label}</small><small>{Math.round(poll.elapsedMs / 100) / 10} s · consulta {poll.attempt}</small></header>
           <pre className="ifo-pre">{JSON.stringify(poll.data, null, 2)}</pre>
         </div>
       )}

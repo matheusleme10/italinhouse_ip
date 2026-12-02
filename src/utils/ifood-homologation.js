@@ -350,6 +350,22 @@ export function mergeKnown(current, found) {
   return { categories: merge(current.categories, found.categories), items: merge(current.items, found.items) };
 }
 
+// Estado do lote a partir de `GET /batch/{batchId}`. O contrato oficial devolve `batchStatus`
+// (COMPLETED | PROCESSING | NONEXISTENT_BATCH | WRONG_BATCH_SIZE) e `results[{resourceId, result, failureReason}]`.
+export function batchState(data) {
+  const raw = String(data?.batchStatus ?? data?.status ?? data?.state ?? '').toUpperCase();
+  const results = Array.isArray(data?.results) ? data.results : [];
+  const failures = results.filter((r) => r?.failureReason || /FAIL|ERROR/i.test(String(r?.result ?? ''))).length;
+  const base = { total: results.length, failures, raw };
+  if (/NONEXISTENT/.test(raw)) return { ...base, done: true, ok: false, label: 'lote inexistente (confira o batchId)' };
+  if (/WRONG_BATCH/.test(raw)) return { ...base, done: true, ok: false, label: 'tamanho de lote inválido' };
+  if (/FAIL|ERROR/.test(raw)) return { ...base, done: true, ok: false, label: 'lote com erro' };
+  if (/COMPLET|DONE|FINISH|SUCCESS/.test(raw)) {
+    return { ...base, done: true, ok: failures === 0, label: failures ? `concluído com ${failures} falha(s) em ${results.length}` : `concluído (${results.length} resultado(s))` };
+  }
+  return { ...base, done: false, ok: true, label: raw ? 'em processamento' : 'em andamento' };
+}
+
 // Resumo legível do `GET items/{id}/flat` (nome, preço, status, contextos, grupos com limites e opções com preço).
 export function summarizeFlat(flat) {
   if (!flat || typeof flat !== 'object' || !flat.item) return null;
