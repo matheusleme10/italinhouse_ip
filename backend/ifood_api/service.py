@@ -4,9 +4,13 @@ Endpoints (confirmados na documentação oficial; ver docs/ do relatório):
   GET /merchant/v1.0/merchants?page&size            GET /merchant/v1.0/merchants/{id}
   GET /merchant/v1.0/merchants/{id}/status          GET /merchant/v1.0/merchants/{id}/interruptions
   GET /catalog/v2.0/merchants/{id}/catalogs
-  GET /catalog/v2.0/merchants/{id}/catalogs/{catalogId}/categories?include_items=true
+  GET /catalog/v2.0/merchants/{id}/catalogs/{catalogId}/categories?includeItems=true
+  GET /catalog/v2.0/merchants/{id}/categories/{categoryId}/items          (verificação por categoria)
   GET /catalog/v2.0/merchants/{id}/catalogs/{catalogId}/unsellableItems
   GET /catalog/v2.0/merchants/{id}/products
+
+ATENÇÃO (causa do "3 categorias e 0 itens"): no OpenAPI oficial do Catalog v2 o parâmetro atual é `includeItems`;
+`include_items` está DEPRECATED. Enviando só o antigo, o iFood devolve as categorias SEM os itens.
 """
 from __future__ import annotations
 
@@ -21,6 +25,8 @@ from .events import emit
 
 MAX_PAGES = 20
 PAGE_SIZE = 100
+MAX_CATEGORY_FALLBACK = 40                       # teto de consultas por categoria (protege o rate limit)
+INCLUDE_ITEMS_PARAM = "includeItems"             # `include_items` está deprecated no OpenAPI do iFood
 
 
 def _list_of(payload: Any, *keys: str) -> list:
@@ -57,6 +63,48 @@ def _code_of(entry: Any) -> str:
     if isinstance(entry, dict):
         return str(entry.get("code") or entry.get("restriction") or entry.get("type") or entry.get("reason") or "")
     return ""
+
+
+def bundle_to_items(bundle: Any) -> list[dict]:
+    """Converte o pacote "flat" do iFood (`GET /categories/{id}/items`: {items, products, optionGroups, options}) no mesmo
+    formato dos itens embutidos em `categories?includeItems=true` (nome/descrição do produto + grupos com opções)."""
+    if not isinstance(bundle, dict):
+        return []
+    products = {str(p.get("id")): p for p in _list_of(bundle, "products") if isinstance(p, dict) and p.get("id")}
+    options = {str(o.get("id")): o for o in _list_of(bundle, "options") if isinstance(o, dict) and o.get("id")}
+    groups = {str(g.get("id")): g for g in _list_of(bundle, "optionGroups") if isinstance(g, dict) and g.get("id")}
+    out: list[dict] = []
+    for item in _list_of(bundle, "items"):
+        if not isinstance(item, dict):
+            continue
+        product = products.get(str(item.get("productId"))) or {}
+        item_groups = []
+        for relation in _list_of(product, "optionGroups"):
+            group = groups.get(str((relation or {}).get("id"))) if isinstance(relation, dict) else None
+            if not group:
+                continue
+            opts = []
+            for option_id in group.get("optionIds") or []:
+                option = options.get(str(option_id))
+                if option:
+                    opt_product = products.get(str(option.get("productId"))) or {}
+                    opts.append({**option, "name": opt_product.get("name") or option.get("name")})
+            item_groups.append({**group, "min": relation.get("min", group.get("min")), "max": relation.get("max", group.get("max")),
+                                "options": opts})
+        out.append({**item, "name": product.get("name") or item.get("name"), "description": product.get("description"),
+                    "optionGroups": item_groups})
+    return out
+
+
+def shape_of(value: Any, depth: int = 0) -> Any:
+    """Estrutura (só nomes de campos, tipos e contagens — NUNCA valores) para diagnosticar o formato real da resposta."""
+    if isinstance(value, dict):
+        if depth >= 3:
+            return {"type": "object", "keys": sorted(value)[:30]}
+        return {k: shape_of(v, depth + 1) for k, v in list(value.items())[:40]}
+    if isinstance(value, list):
+        return {"type": "list", "length": len(value), "sample": shape_of(value[0], depth + 1) if value else None}
+    return type(value).__name__ if value is not None else "null"
 
 
 class IFoodReader:
@@ -173,6 +221,120 @@ class IFoodReader:
         return {str(p.get("id")): p["name"] for p in _list_of(payload, "products", "content")
                 if isinstance(p, dict) and p.get("id") and p.get("name")}
 
+    async def _fill_items_per_category(self, mid: str, categories: list[dict], warnings: list[str]) -> tuple[str, bool]:
+        """Confirma os itens categoria a categoria (`GET /categories/{id}/items`). Devolve (origem, houve_falha)."""
+        failed, found = False, 0
+        targets = [c for c in categories if c.get("id")][:MAX_CATEGORY_FALLBACK]
+        if len(categories) > MAX_CATEGORY_FALLBACK:
+            warnings.append(f"verificação por categoria limitada às {MAX_CATEGORY_FALLBACK} primeiras categorias")
+        for category in targets:
+            try:
+                bundle = await self.api.get(f"/catalog/v2.0/merchants/{self.api.seg(mid)}/categories/{self.api.seg(category['id'])}/items",
+                                            label="/catalog/v2.0/merchants/{merchantId}/categories/{categoryId}/items", allow_404=True)
+            except IFoodError as error:
+                if error.kind in ("auth", "config", "rate_limited"):
+                    raise
+                failed = True
+                warnings.append(f"itens da categoria indisponíveis ({error.kind})")
+                continue
+            items = bundle_to_items(bundle)
+            if items:
+                category["items"] = items
+                found += len(items)
+        return ("per_category" if found else "none"), failed
+
+    @staticmethod
+    def _diagnosis(categories: int, items: int, source: str, failed: bool) -> dict:
+        """Separa "catálogo vazio" de "falha na leitura" (a UI mostra a mensagem em vez de uma tabela vazia sem explicação)."""
+        if items:
+            message = ("Itens lidos do iFood." if source == "embedded"
+                       else "Os itens não vieram embutidos nas categorias e foram lidos categoria por categoria.")
+            return {"verdict": "has_items", "itemsSource": source, "readOk": True, "message": message}
+        if not categories:
+            return {"verdict": "no_categories", "itemsSource": "none", "readOk": True, "message": "O catálogo não possui categorias."}
+        if failed:
+            return {"verdict": "read_error", "itemsSource": source, "readOk": False,
+                    "message": "Não foi possível confirmar os itens: a leitura por categoria falhou. Tente novamente ou rode o diagnóstico."}
+        return {"verdict": "empty_catalog", "itemsSource": source, "readOk": True,
+                "message": ("O iFood confirmou categorias sem nenhum item (listagem embutida e listagem por categoria vazias). "
+                            "Não é falha de leitura: cadastre itens na loja de teste (PUT /items).")}
+
+    async def catalog_diagnostics(self, merchant_id: str, *, catalog_id: str | None = None) -> dict:
+        """Diagnóstico SOMENTE LEITURA do formato real das respostas. Devolve contagens e a ESTRUTURA (nomes de campos),
+        nunca valores. Compara `includeItems` (atual) com `include_items` (deprecated) e com a listagem por categoria."""
+        mid = self.ensure_allowed(merchant_id)
+        steps: list[dict] = []
+        failed = object()
+
+        async def probe(name: str, path: str, label: str, params: dict | None = None):
+            try:
+                return await self.api.get(path, label=label, params=params)
+            except IFoodError as error:
+                if error.kind in ("auth", "config", "rate_limited"):
+                    raise
+                steps.append({"name": name, "ok": False, "error": error.kind, "upstreamStatus": error.upstream_status,
+                              "message": error.message})
+                return failed
+
+        catalogs = await self.list_catalogs(mid)
+        catalog = self._pick_catalog(catalogs, catalog_id)
+        cid = str(catalog.get("catalogId") or "")
+        if not cid:
+            raise IFoodError("invalid_response", "Catálogo sem catalogId na resposta do iFood.")
+        steps.append({"name": "catalogs", "ok": True, "count": len(catalogs), "shape": shape_of(catalogs[:1])})
+        cat_path = f"/catalog/v2.0/merchants/{self.api.seg(mid)}/catalogs/{self.api.seg(cid)}/categories"
+        cat_label = "/catalog/v2.0/merchants/{merchantId}/catalogs/{catalogId}/categories"
+
+        counts: dict[str, int | None] = {}
+        categories_for_items: list[dict] = []
+        for name, param in (("categories?includeItems=true", "includeItems"), ("categories?include_items=true (deprecated)", "include_items")):
+            payload = await probe(name, cat_path, cat_label, {param: "true"})
+            if payload is failed:
+                counts[param] = None
+                continue
+            cats = [c for c in _list_of(payload, "categories") if isinstance(c, dict)]
+            total = sum(len(_list_of(c, "items")) for c in cats)
+            counts[param] = total
+            if param == "includeItems":
+                categories_for_items = cats
+            steps.append({"name": name, "ok": True, "categories": len(cats), "items": total,
+                          "payloadType": type(payload).__name__, "shape": shape_of(cats[:1])})
+
+        per_category_total = 0
+        for category in [c for c in categories_for_items if c.get("id")][:5]:
+            bundle = await probe(f"categories/{{id}}/items ({str(category.get('name') or '')[:30]})",
+                                 f"/catalog/v2.0/merchants/{self.api.seg(mid)}/categories/{self.api.seg(category['id'])}/items",
+                                 "/catalog/v2.0/merchants/{merchantId}/categories/{categoryId}/items")
+            if bundle is failed:
+                continue
+            n = len(bundle_to_items(bundle))
+            per_category_total += n
+            steps.append({"name": f"categories/{{id}}/items ({str(category.get('name') or '')[:30]})", "ok": True, "items": n,
+                          "shape": shape_of(bundle)})
+
+        products = await probe("products", f"/catalog/v2.0/merchants/{self.api.seg(mid)}/products", "/catalog/v2.0/merchants/{merchantId}/products")
+        product_count = None if products is failed else len(_list_of(products, "products", "content"))
+        if products is not failed:
+            steps.append({"name": "products", "ok": True, "count": product_count, "shape": shape_of(products if isinstance(products, dict) else products[:1])})
+
+        if counts.get("includeItems"):
+            verdict, message = "ok", "A leitura com includeItems devolve itens: o catálogo está sendo lido corretamente."
+        elif per_category_total:
+            verdict, message = "items_not_embedded", "Os itens existem, mas não vêm embutidos nas categorias; o portal usa a listagem por categoria."
+        elif counts.get("include_items"):
+            verdict, message = "legacy_param_only", "Somente o parâmetro deprecated include_items devolveu itens."
+        elif product_count:
+            verdict, message = "products_without_items", ("Há produtos cadastrados, mas nenhum item vinculado às categorias; "
+                                                          "produtos só são vendáveis dentro de um item (PUT /items).")
+        elif counts.get("includeItems") is None:
+            verdict, message = "read_error", "A leitura das categorias falhou: veja os passos abaixo."
+        elif any(counts.get(k) == 0 for k in counts) and categories_for_items:
+            verdict, message = "empty_catalog", "O iFood confirmou categorias sem itens por todos os caminhos de leitura: o catálogo da loja está vazio."
+        else:
+            verdict, message = "no_categories", "O catálogo não possui categorias."
+        emit("ifood_catalog_diagnostics", verdict=verdict, categories=len(categories_for_items), steps=len(steps))
+        return {"merchantId": mid, "catalogId": cid, "verdict": verdict, "message": message, "steps": steps}
+
     async def catalog_snapshot(self, merchant_id: str, *, catalog_id: str | None = None, refresh: bool = False) -> dict:
         mid = self.ensure_allowed(merchant_id)
         key = (mid, catalog_id or "")
@@ -189,13 +351,18 @@ class IFoodReader:
             raise IFoodError("invalid_response", "Catálogo sem catalogId na resposta do iFood.")
         payload = await self.api.get(
             f"/catalog/v2.0/merchants/{self.api.seg(mid)}/catalogs/{self.api.seg(cid)}/categories",
-            label="/catalog/v2.0/merchants/{merchantId}/catalogs/{catalogId}/categories", params={"include_items": "true"})
+            label="/catalog/v2.0/merchants/{merchantId}/catalogs/{catalogId}/categories", params={INCLUDE_ITEMS_PARAM: "true"})
         categories = [c for c in _list_of(payload, "categories") if isinstance(c, dict)]
+        items_source, fallback_failed = "embedded", False
+        if categories and not any(_list_of(c, "items") for c in categories):
+            # Nenhum item veio embutido: confirma categoria a categoria antes de concluir que o catálogo está vazio.
+            items_source, fallback_failed = await self._fill_items_per_category(mid, categories, warnings)
         unsellable = await self._unsellable(mid, cid, warnings)
         needs_names = any(not self._embedded_name(i) for c in categories for i in _list_of(c, "items") if isinstance(i, dict))
         names = await self._product_names(mid, warnings) if needs_names else {}
 
         snapshot = self._normalize(mid, catalog, categories, unsellable, names)
+        snapshot["diagnosis"] = self._diagnosis(len(categories), snapshot["summary"]["items"], items_source, fallback_failed)
         snapshot["warnings"] = warnings
         snapshot["cached"] = False
         emit("ifood_catalog_snapshot", categories=len(categories), items=snapshot["summary"]["items"],
@@ -227,7 +394,8 @@ class IFoodReader:
                     if not isinstance(group, dict):
                         continue
                     options = []
-                    for opt in _list_of(group, "options"):
+                    raw_options = group.get("options")
+                    for opt in ([raw_options] if isinstance(raw_options, dict) else _list_of(group, "options")):   # o OpenAPI descreve `options` sem `type: array`
                         if isinstance(opt, dict):
                             o_status = av.effective_status(opt)
                             options.append({"id": opt.get("id"), "productId": opt.get("productId"),
@@ -235,6 +403,7 @@ class IFoodReader:
                                             "status": o_status, "available": av.is_available(o_status) if o_status else None,
                                             "price": _price(opt)})
                     groups.append({"id": group.get("id"), "name": group.get("name"), "status": group.get("status"),
+                                   "min": group.get("min"), "max": group.get("max"),
                                    "options": options, "pausedOptions": sum(1 for o in options if o["available"] is False)})
                 product_id = item.get("productId") or ((item.get("products") or [{}])[0] or {}).get("id")
                 kind = av.primary_kind(reasons)
@@ -242,6 +411,7 @@ class IFoodReader:
                 items_out.append({
                     "id": item_id or None, "productId": product_id, "externalCode": item.get("externalCode"),
                     "name": self._embedded_name(item) or names.get(str(product_id)) or None,
+                    "description": item.get("description"),
                     "categoryId": category.get("id"), "categoryName": category.get("name") or "Sem categoria",
                     "status": status, "available": (av.is_available(status) and not reasons) if status else (not reasons),
                     "price": _price(item), "contexts": contexts,

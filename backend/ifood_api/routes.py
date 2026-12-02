@@ -88,4 +88,13 @@ def build_router(require_admin: Callable[[Request], None]) -> APIRouter:
             snapshot = {**snapshot, "items": [i for i in snapshot["items"] if i["availability"] != "available"]}
         return snapshot
 
+    @router.get("/merchants/{merchant_id}/catalog/diagnostics")
+    async def catalog_diagnostics(merchant_id: str, request: Request, response: Response, catalogId: str | None = None) -> dict:
+        """Somente leitura: separa "catálogo vazio" de "falha de leitura" e mostra a ESTRUTURA (nunca valores) das respostas."""
+        rt = guard(request, response, "catalog-diagnostics")
+        try:
+            return await rt.reader.catalog_diagnostics(merchant_id, catalog_id=catalogId)
+        except IFoodError as error:
+            raise _fail(error) from error
+
     return router

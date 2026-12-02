@@ -321,7 +321,7 @@ def catalog_handler(*, unsellable="ok", products="ok"):
         if p == f"/catalog/v2.0/merchants/{M1}/catalogs":
             return httpx.Response(200, json=[{"catalogId": "other", "context": ["WHITELABEL"]}, {"catalogId": CAT, "context": ["DEFAULT"], "status": "AVAILABLE"}])
         if p == f"/catalog/v2.0/merchants/{M1}/catalogs/{CAT}/categories":
-            assert req.url.params["include_items"] == "true"
+            assert req.url.params["includeItems"] == "true" and "include_items" not in req.url.params   # `include_items` é deprecated
             return httpx.Response(200, json=[
                 {"id": "c1", "name": "Pratos", "status": "AVAILABLE", "items": [
                     {"id": "i-ok", "productId": "p-ok", "status": "AVAILABLE", "price": {"value": 30}},

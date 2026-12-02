@@ -107,8 +107,8 @@ async def validate(args) -> int:
         if args.shape:
             cid = snap["catalog"]["catalogId"]
             base = f"/catalog/v2.0/merchants/{rt.api.seg(merchant_id)}"
-            raw = await rt.api.get(f"{base}/catalogs/{rt.api.seg(cid)}/categories", label="shape:categories", params={"include_items": "true"})
-            say("  estrutura /categories?include_items=true: " + json.dumps(shape(raw), ensure_ascii=False))
+            raw = await rt.api.get(f"{base}/catalogs/{rt.api.seg(cid)}/categories", label="shape:categories", params={"includeItems": "true"})
+            say("  estrutura /categories?includeItems=true: " + json.dumps(shape(raw), ensure_ascii=False))
             for name, path in (("unsellableItems", f"{base}/catalogs/{rt.api.seg(cid)}/unsellableItems"), ("products", f"{base}/products")):
                 try:
                     say(f"  estrutura /{name}: " + json.dumps(shape(await rt.api.get(path, label=f"shape:{name}")), ensure_ascii=False))
