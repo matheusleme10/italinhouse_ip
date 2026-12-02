@@ -24,10 +24,11 @@ from zoneinfo import ZoneInfo
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from . import catalog_chunks
 from .catalog import items_to_csv, normalize_categories
@@ -2628,20 +2629,47 @@ async def notification_send(action: NotificationRequest, request: Request) -> di
         raise HTTPException(status_code=502, detail="Falha no provedor de envio.") from error
 
 
+async def _parse_body(request: Request, model: type[BaseModel]):
+    """Valida o corpo JSON com `model` e, se inválido, levanta o mesmo 422 que
+    o FastAPI geraria para um parâmetro tipado (só que depois da autorização)."""
+    raw = await request.body()
+    if not raw:
+        raise RequestValidationError([{"type": "missing", "loc": ("body",), "msg": "Field required", "input": None}])
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise RequestValidationError([{
+            "type": "json_invalid", "loc": ("body", error.pos), "msg": "JSON decode error",
+            "input": {}, "ctx": {"error": error.msg},
+        }])
+    except UnicodeDecodeError:
+        raise RequestValidationError([{"type": "json_invalid", "loc": ("body",), "msg": "JSON decode error", "input": {}}])
+    try:
+        return model.model_validate(data, from_attributes=True)  # mesmo modo de validação do FastAPI
+    except ValidationError as error:
+        raise RequestValidationError(
+            [{**item, "loc": ("body", *item["loc"])} for item in error.errors(include_url=False)]
+        )
+
+
 @app.get("/api/ifood/auth")
 @app.post("/api/ifood/auth")
-async def ifood_auth() -> dict:
+async def ifood_auth(request: Request) -> dict:
+    # Exclusivo do admin: usa as credenciais iFood do servidor. A checagem vem
+    # antes de qualquer chamada ao iFood (anônimo -> 401, franqueado -> 403).
+    if require_session(request) != "admin":
+        raise HTTPException(status_code=403, detail="Apenas administradores podem consultar o iFood.")
     try:
-        token, source = await client().get_access_token()
+        token, _source = await client().get_access_token()
         merchants = await client().list_merchants()
         selected = os.getenv("IFOOD_TEST_MERCHANT_ID", "").strip()
+        # Não devolve o token nem a origem/modo de autenticação (cache/manual/
+        # oauth) — só o estado da conexão e a validade.
         return {
             "success": True,
             "connected": True,
             "expiresIn": token.expires_in,
             "expiresAt": datetime.fromtimestamp(token.expires_at, tz=timezone.utc).isoformat(),
-            "tokenSource": source,
-            "authMode": client().auth_mode,
             "merchants": merchants,
             "selectedMerchantId": selected or (merchants[0]["id"] if merchants else None),
         }
@@ -2650,8 +2678,14 @@ async def ifood_auth() -> dict:
 
 
 @app.post("/api/ifood/sync")
-async def ifood_sync(request: SyncRequest) -> dict:
-    merchant_id = request.merchantId.strip()
+async def ifood_sync(request: Request) -> dict:
+    if require_session(request) != "admin":
+        raise HTTPException(status_code=403, detail="Apenas administradores podem consultar o iFood.")
+    # O corpo é validado só depois da autorização (com um parâmetro tipado, o
+    # FastAPI devolveria 422 a anônimos antes de chegar aqui). Para o admin o
+    # contrato é o mesmo de antes: 422 com o formato padrão de detail.
+    payload = await _parse_body(request, SyncRequest)
+    merchant_id = payload.merchantId.strip()
     if not re.fullmatch(
         r"[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
         merchant_id,

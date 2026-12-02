@@ -53,7 +53,8 @@ class IFoodClient:
 
     def _sanitize(self, message: Any) -> str:
         safe = str(message or "Falha não identificada no iFood.")
-        for secret in (self.client_id, self.client_secret):
+        current_token = self._token.access_token if self._token else ""
+        for secret in (self.client_id, self.client_secret, self.manual_token, current_token):
             if secret:
                 safe = safe.replace(secret, "[credencial protegida]")
         if "no permissions granted to client" in safe.lower():
