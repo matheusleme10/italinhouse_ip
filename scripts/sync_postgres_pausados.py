@@ -490,7 +490,18 @@ def merge_payload(
 #    (o mesmo caminho que o upload manual pelo navegador já usa)
 # ---------------------------------------------------------------------------
 
+def automation_credential() -> str:
+    """Credencial das automações. Preferência: token de SERVIÇO (DASHBOARD_SERVICE_TOKEN, login individual v2);
+    sem ele, mantém o comportamento legado (DASHBOARD_ADMIN_PASSWORD, obrigatória)."""
+    service_token = os.getenv("DASHBOARD_SERVICE_TOKEN", "").strip()
+    return service_token or _env("DASHBOARD_ADMIN_PASSWORD")
+
+
 def login(session: requests.Session, base_url: str, password: str) -> None:
+    if os.getenv("DASHBOARD_SERVICE_TOKEN", "").strip() and password == os.getenv("DASHBOARD_SERVICE_TOKEN", "").strip():
+        # Identidade de serviço (v2): Bearer em todas as chamadas; não existe login por senha compartilhada.
+        session.headers["Authorization"] = f"Bearer {password}"
+        return
     response = session.post(f"{base_url}/api/session", json={"password": password}, timeout=30)
     response.raise_for_status()
     if response.json().get("role") != "admin":
@@ -805,7 +816,7 @@ def main() -> int:
 
     pg_kwargs = _pg_connection_kwargs()
     base_url = _env("DASHBOARD_PUBLIC_URL").rstrip("/")
-    admin_password = _env("DASHBOARD_ADMIN_PASSWORD")
+    admin_password = automation_credential()
 
     print(f"Buscando linhas dos últimos {POSTGRES_LOOKBACK_DAYS} dias no Postgres...")
     pg_rows = fetch_postgres_rows(pg_kwargs)

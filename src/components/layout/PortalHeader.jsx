@@ -35,9 +35,9 @@ const SYNC_BUSY_STATUSES = new Set(['requesting', 'requested', 'running', 'coold
 
 export function PortalHeader({
   tab, onTabChange, all, lastDate, shift, syncing, context, role, onChangeContext, onLogout,
-  syncedAt, syncTrigger, onTriggerSync,
+  syncedAt, syncTrigger, onTriggerSync, extraTabs = [], roleLabel,
 }) {
-  const tabs = role === 'admin' ? ADMIN_TABS : FRANCHISE_TABS;
+  const tabs = [...(role === 'admin' ? ADMIN_TABS : FRANCHISE_TABS), ...extraTabs];
   const syncedTime = formatSyncedTime(syncedAt);
   const triggerStatus = syncTrigger?.status || 'idle';
   const triggerBusy = SYNC_BUSY_STATUSES.has(triggerStatus);
@@ -65,7 +65,7 @@ export function PortalHeader({
           <span className={`status-orb ${syncing ? 'syncing' : all.length ? 'ready' : ''}`} />
           <span>
             <strong>{syncing ? 'Sincronizando' : all.length ? `Dados até ${shift}` : 'Aguardando dados'}</strong>
-            <small>{all.length ? `${formatDateBR(lastDate)} · ${role === 'admin' ? 'Administrador' : 'Franqueado'}` : 'Aguardando a próxima carga'}</small>
+            <small>{all.length ? `${formatDateBR(lastDate)} · ${roleLabel || (role === 'admin' ? 'Administrador' : 'Franqueado')}` : 'Aguardando a próxima carga'}</small>
             {all.length > 0 && syncedTime && <small className="synced-at">Sincronizado às {syncedTime}</small>}
           </span>
         </div>

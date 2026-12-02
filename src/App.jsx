@@ -19,6 +19,10 @@ import {
 import { combineCatalogCubes } from './utils/merge.js';
 import { compareShifts, monthsBetween, resolvePeriodRange } from './utils/period.js';
 import { PortalLogin } from './components/PortalLogin.jsx';
+import { PortalLoginV2 } from './components/PortalLoginV2.jsx';
+import { FirstAccess } from './components/FirstAccess.jsx';
+import { ForgotPassword, ResetPassword } from './components/PasswordRecovery.jsx';
+import { ROLE_LABELS, fetchAuthConfig, fetchMe, logoutV2, readResetRoute, setCsrfToken } from './utils/auth-v2.js';
 import { BrandSelector } from './components/BrandSelector.jsx';
 import { PotentialAccessGate } from './components/PotentialAccessGate.jsx';
 import { FranchiseIdentityGate } from './components/FranchiseIdentityGate.jsx';
@@ -36,7 +40,11 @@ import { buildAlertCatalogOptions } from './utils/alert-ignores.js';
 
 const AdminPage = lazy(() => import('./pages/AdminPage.jsx').then((module) => ({ default: module.AdminPage })));
 const AutomatedNotificationPage = lazy(() => import('./pages/AutomatedNotificationPage.jsx').then((module) => ({ default: module.AutomatedNotificationPage })));
+const UserManagementPage = lazy(() => import('./pages/UserManagementPage.jsx').then((module) => ({ default: module.UserManagementPage })));
 const ManagementPage = lazy(() => import('./pages/ManagementPage.jsx').then((module) => ({ default: module.ManagementPage })));
+
+// Abas que não usam os filtros de período/turno.
+const NON_ANALYSIS_TABS = ['notify', 'update', 'access', 'users'];
 
 function summarizeUnits(entries, effectiveTo, effectiveShift) {
   const range = new Map();
@@ -74,6 +82,11 @@ export function App() {
   const [splash, setSplash] = useState(true);
   const [auth, setAuth] = useState(null);
   const [sessionReady, setSessionReady] = useState(false);
+  // Login individual (v2): só aparece quando o servidor informa que a feature flag está ligada.
+  const [v2Config, setV2Config] = useState({ enabled: false });
+  const [v2Me, setV2Me] = useState(null);
+  const [authScreen, setAuthScreen] = useState('login'); // 'login' | 'forgot' | 'legacy'
+  const [resetToken, setResetToken] = useState(() => readResetRoute());
   const [context, setContext] = useState(null);
   const [tab, setTab] = useState('network');
   const [all, setAll] = useState([]);
@@ -116,12 +129,33 @@ export function App() {
 
   useEffect(() => {
     localStorage.removeItem('italinhouse_v6');
-    fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' })
-      .then((response) => response.ok ? response.json() : null)
-      .then((session) => setAuth(session?.authenticated ? {
-        role: session.role, identified: session.identified, identity: session.identity,
-      } : null))
-      .finally(() => setSessionReady(true));
+    let cancelled = false;
+    (async () => {
+      const config = await fetchAuthConfig();
+      if (cancelled) return;
+      setV2Config(config);
+      try {
+        const response = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
+        if (response.ok) {
+          const session = await response.json();
+          if (session?.v2) {
+            setCsrfToken(session.csrfToken);
+            const me = await fetchMe();
+            if (me.ok) setV2Me(me.data);
+          }
+          if (!cancelled) {
+            setAuth(session?.authenticated ? {
+              role: session.role, identified: session.identified, identity: session.identity, v2: Boolean(session.v2),
+            } : null);
+          }
+        } else if (response.status === 403 && response.headers.get('x-auth-action') === 'change-password') {
+          const me = await fetchMe();                 // sessão v2 em primeiro acesso: só a troca de senha é permitida
+          if (me.ok) { setCsrfToken(me.data.csrfToken); setV2Me(me.data); }
+        }
+      } catch { /* sem sessão */ }
+      if (!cancelled) setSessionReady(true);
+    })();
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -138,6 +172,16 @@ export function App() {
       })
       .finally(() => setSyncing(false));
   }, [auth, context?.store]);
+
+  // Login individual com UMA loja liberada: não há o que escolher — o servidor já entrega só essa loja.
+  useEffect(() => {
+    if (!auth?.v2 || auth.role !== 'franchise' || context || !all.length) return;
+    if (v2Me?.networkWide || (v2Me?.units || []).length !== 1) return;
+    const meta = all.find((row) => row.unitHistory?.length) || {};
+    const labels = [...new Set((meta.unitHistory || []).map((entry) => entry.label).filter(Boolean))];
+    if (labels.length === 1) selectFranchiseContext({ brandId: identifyBrand(labels[0]), store: labels[0] });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth, all, context, v2Me]);
 
   // Arquitetura particionada (summary.json.gz + catalog-chunks/{YYYY-MM}) —
   // ver backend/catalog_chunks.py. Carregado EM PARALELO ao "all" legado
@@ -476,6 +520,17 @@ export function App() {
     || (metadata.networkHistory || []).some((entry) => entry.shift === effectiveShift)
     || unitHistory.some((entry) => entry.shift === effectiveShift);
 
+  // Login individual concluído (ou troca de senha do 1º acesso): `me` vem de /api/v2/*.
+  function authenticatedV2(me) {
+    setV2Me(me);
+    if (me.mustChangePassword) return;                // a tela de primeiro acesso assume
+    setCsrfToken(me.csrfToken);
+    authenticated({
+      role: me.legacyRole, identified: true, v2: true,
+      identity: { name: me.user.nome || me.user.username, email: me.user.email || '' },
+    });
+  }
+
   function authenticated(next) {
     setAuth(next);
     if (next.role === 'admin') {
@@ -488,6 +543,11 @@ export function App() {
   }
 
   async function logout() {
+    if (auth?.v2 || v2Me) {
+      await logoutV2().catch(() => {});
+      setV2Me(null);
+      setAuthScreen('login');
+    }
     await fetch('/api/session', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
     setAuth(null);
     setAll([]);
@@ -506,8 +566,37 @@ export function App() {
 
   if (splash || !sessionReady) return <Splash onDone={() => setSplash(false)} />;
 
+  // Link individual de redefinição de senha (/redefinir-senha?token=…): tela própria, antes de qualquer login.
+  if (resetToken !== null && v2Config.enabled) {
+    return <ResetPassword token={resetToken} onFinished={() => { setResetToken(null); setAuthScreen('login'); }} />;
+  }
+
+  // Primeiro acesso do login individual: exclusivo — nenhuma outra funcionalidade antes de trocar a senha.
+  if (v2Me?.mustChangePassword) {
+    return <FirstAccess me={v2Me} onDone={authenticatedV2} onCancel={logout} />;
+  }
+
   if (!auth?.role) {
+    if (v2Config.enabled && authScreen !== 'legacy') {
+      return authScreen === 'forgot'
+        ? <ForgotPassword onBack={() => setAuthScreen('login')} />
+        : <PortalLoginV2 onAuthenticated={authenticatedV2} onForgot={() => setAuthScreen('forgot')}
+            onUseLegacy={v2Config.legacyLogin ? () => setAuthScreen('legacy') : null} />;
+    }
     return <PortalLogin onAuthenticated={authenticated} />;
+  }
+
+  // Conta sem lojas liberadas (ainda não vinculada ou com identidade de loja não confirmada): nada é carregado.
+  if (auth.v2 && auth.role === 'franchise' && v2Me && !v2Me.networkWide && v2Me.units.length === 0) {
+    return (
+      <main className="identity-shell"><section className="identity-card">
+        <div className="identity-mark">IH</div>
+        <span className="eyebrow">ACESSO</span>
+        <h1>Nenhuma loja liberada</h1>
+        <p>Sua conta ainda não está vinculada a uma loja liberada para consulta. Peça ao seu gestor ou ao administrador do portal.</p>
+        <button className="identity-back" type="button" onClick={logout}>Sair</button>
+      </section></main>
+    );
   }
 
   if (auth.role === 'franchise' && !auth.identified) {
@@ -533,11 +622,13 @@ export function App() {
     <div className="app-shell has-sidebar" style={activeBrand ? { '--portal-accent': activeBrand.color, '--portal-accent-soft': activeBrand.soft } : undefined}>
       <PortalHeader tab={tab} onTabChange={setTab} all={pageRows} lastDate={lastLoadDate}
         shift={lastLoadShift} syncing={syncing} context={context} role={auth.role}
+        roleLabel={auth.v2 ? ROLE_LABELS[v2Me?.user?.role] : undefined}
+        extraTabs={auth.v2 && v2Me?.canManageUsers ? [{ id: 'users', label: 'Usuários e Acessos', icon: 'access' }] : []}
         syncedAt={dataUploadedAt} syncTrigger={syncTrigger} onTriggerSync={handleTriggerSync}
         onChangeContext={isAdmin ? null : () => { setContext(null); setTab('dash'); }} onLogout={logout} />
 
       <div className="app-content">
-        {all.length > 0 && !['notify', 'update', 'access'].includes(tab) && (
+        {all.length > 0 && !NON_ANALYSIS_TABS.includes(tab) && (
           <AnalysisFilters
             dates={sortedDates}
             value={{
@@ -551,14 +642,14 @@ export function App() {
             loading={catalogLoading}
           />
         )}
-        {all.length > 0 && isAdmin && !['notify', 'update', 'access'].includes(tab) && (
+        {all.length > 0 && isAdmin && !NON_ANALYSIS_TABS.includes(tab) && (
           <BrandScopeBar
             value={scopeBrand}
             stores={brandStores}
             onChange={(brandId) => setFilters((current) => ({ ...current, brandId }))}
           />
         )}
-        {all.length > 0 && !['notify', 'update', 'access'].includes(tab) && !shiftHasNetworkData && (
+        {all.length > 0 && !NON_ANALYSIS_TABS.includes(tab) && !shiftHasNetworkData && (
           <div className="shift-data-notice">
             A carga geral deste XLSX foi exportada para {metadata.dataShift || 'outro turno'}.
             Para {effectiveShift}, este arquivo possui consolidado específico somente de Cannoli, Crostini e Palha na Forneria.
@@ -607,6 +698,7 @@ export function App() {
               catalogOptions: alertIgnoreCatalogOptions, create: alertIgnores.create, restore: alertIgnores.restore,
             }} />
           )}
+          {tab === 'users' && auth.v2 && v2Me?.canManageUsers && <UserManagementPage me={v2Me} />}
           {tab === 'feedback' && !isAdmin && <FranchiseFeedbackPage />}
           {tab === 'update' && isAdmin && (
             <AdminPage all={all} initialAuth

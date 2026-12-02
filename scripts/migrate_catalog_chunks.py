@@ -71,6 +71,7 @@ from scripts.sync_postgres_pausados import (  # noqa: E402
     _dedupe_flat_rows,
     _env,
     _pg_connection_kwargs,
+    automation_credential,
     build_cube_and_history,
     build_flat_rows,
     cleanup_old_catalog_chunks,
@@ -267,7 +268,7 @@ def main() -> int:
 
     pg_kwargs = _pg_connection_kwargs()
     base_url = _env("DASHBOARD_PUBLIC_URL").rstrip("/")
-    admin_password = _env("DASHBOARD_ADMIN_PASSWORD")
+    admin_password = automation_credential()
 
     if args.repair_history_only:
         return repair_summary_history(pg_kwargs, base_url, admin_password, args.dry_run, args.force)

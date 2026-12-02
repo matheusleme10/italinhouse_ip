@@ -4,6 +4,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/api/ifood/(.*)", "destination": "/api/index" },
+    { "source": "/api/v2/(.*)", "destination": "/api/index" },
     { "source": "/api/health",      "destination": "/api/index" },
     { "source": "/api/session",     "destination": "/api/index" },
     { "source": "/api/access/(.*)", "destination": "/api/index" },

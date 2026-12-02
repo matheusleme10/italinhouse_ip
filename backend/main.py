@@ -34,6 +34,14 @@ from . import catalog_chunks
 from .catalog import items_to_csv, normalize_categories
 from .ifood_client import IFoodAPIError, IFoodClient
 
+# Login individual (v2): atrás de feature flag (AUTH_V2_ENABLED, desligada por padrão). Se a dependência opcional
+# (argon2-cffi) faltar, o v2 fica indisponível e o login legado segue funcionando sem alteração.
+try:
+    from .auth_v2 import data_scope as auth_v2_scope
+    from .auth_v2 import http as auth_v2_http
+except Exception:  # pragma: no cover
+    auth_v2_scope = auth_v2_http = None
+
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
 DATA_DIR = ROOT / "data"
@@ -156,6 +164,8 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+if auth_v2_http is not None:
+    app.include_router(auth_v2_http.router)   # com a flag desligada, todas as rotas v2 (exceto /auth/config) respondem 404
 
 
 @app.middleware("http")
@@ -377,7 +387,14 @@ def _create_identity(name: str, email: str) -> str:
     return f"{encoded}.{signature}"
 
 
+def _v2_session(request: Request):
+    """Sessão do login individual (v2) desta requisição, ou None (rota segue pelo caminho legado)."""
+    return auth_v2_http.try_v2(request) if auth_v2_http is not None else None
+
+
 def _get_identity(request: Request) -> dict | None:
+    if _v2_session(request) is not None:
+        return auth_v2_http.legacy_identity(request)
     token = request.cookies.get(IDENTITY_COOKIE, "")
     try:
         encoded, signature = token.split(".", 1)
@@ -409,6 +426,8 @@ def _create_franchise_context(brand_id: str, store: str) -> str:
 
 
 def _get_franchise_context(request: Request) -> dict | None:
+    if _v2_session(request) is not None:
+        return auth_v2_http.legacy_franchise_context(request, _identify_brand, VALID_BRAND_IDS)
     token = request.cookies.get(FRANCHISE_CONTEXT_COOKIE, "")
     try:
         encoded, signature = token.split(".", 1)
@@ -600,6 +619,12 @@ def _check_login_rate(request: Request) -> str:
 
 
 def require_session(request: Request) -> str:
+    if auth_v2_http is not None:
+        if auth_v2_http.service_identity(request):       # automações (sync): token de serviço, só em rotas listadas
+            return "admin"
+        v2 = _v2_session(request)
+        if v2 is not None:
+            return "admin" if v2.role in auth_v2_http.ADMIN_LEGACY_ROLES else "franchise"
     token = request.cookies.get(SESSION_COOKIE, "")
     try:
         role, expires, signature = base64.urlsafe_b64decode(token.encode("ascii")).decode("utf-8").split(":")
@@ -1673,6 +1698,8 @@ async def login_session(credentials: LoginRequest, request: Request, response: R
         LOGIN_ATTEMPTS.setdefault(attempt_key, []).append(time.time())
         raise HTTPException(status_code=401, detail="Senha incorreta.")
     LOGIN_ATTEMPTS.pop(attempt_key, None)
+    for v2_cookie in ("__Host-ital_sess", "__Host-ital_unit", "ital_sess", "ital_unit"):
+        response.delete_cookie(v2_cookie, path="/", samesite="strict")     # login legado encerra qualquer sessão v2
     response.delete_cookie(IDENTITY_COOKIE, path="/", samesite="strict")
     response.delete_cookie(FRANCHISE_CONTEXT_COOKIE, path="/", samesite="strict")
     response.set_cookie(
@@ -1689,6 +1716,8 @@ async def login_session(credentials: LoginRequest, request: Request, response: R
 
 @app.get("/api/session")
 async def session_status(request: Request) -> dict:
+    if _v2_session(request) is not None:
+        return auth_v2_http.session_summary(request)
     role = require_session(request)
     identity = _get_identity(request) if role == "franchise" else None
     return {
@@ -1700,7 +1729,14 @@ async def session_status(request: Request) -> dict:
 
 
 @app.delete("/api/session")
-async def logout_session(response: Response) -> dict:
+async def logout_session(request: Request, response: Response) -> dict:
+    if auth_v2_http is not None and auth_v2_http.has_v2_cookie(request):
+        try:
+            auth_v2_http.logout_request(request)      # revoga a sessão v2 no servidor (não apenas apaga o cookie)
+        except HTTPException:
+            pass
+        for v2_cookie in ("__Host-ital_sess", "__Host-ital_unit", "ital_sess", "ital_unit"):
+            response.delete_cookie(v2_cookie, path="/", samesite="strict")
     response.delete_cookie(SESSION_COOKIE, path="/", samesite="strict")
     response.delete_cookie(POTENTIAL_COOKIE, path="/", samesite="strict")
     response.delete_cookie(IDENTITY_COOKIE, path="/", samesite="strict")
@@ -1710,6 +1746,9 @@ async def logout_session(response: Response) -> dict:
 
 @app.post("/api/access/identify")
 async def identify_franchise(action: FranchiseIdentityRequest, request: Request, response: Response) -> dict:
+    if _v2_session(request) is not None:
+        identity = auth_v2_http.legacy_identity(request)       # no v2 a identidade é a da CONTA, não autodeclarada
+        return {"identified": True, "identity": identity, "auditRecorded": False}
     if require_session(request) != "franchise":
         raise HTTPException(status_code=403, detail="Identificação disponível somente para franqueados.")
     name = " ".join(action.name.strip().split())
@@ -1739,6 +1778,18 @@ async def identify_franchise(action: FranchiseIdentityRequest, request: Request,
 
 @app.post("/api/access/context")
 async def register_franchise_context(action: FranchiseContextRequest, request: Request, response: Response) -> dict:
+    if _v2_session(request) is not None:
+        payload = await read_current_payload()
+        unit_id = auth_v2_http.select_unit_by_label(request, response, action.store, payload)
+        if unit_id is None:
+            raise HTTPException(status_code=403, detail="Unidade não autorizada.")
+        try:
+            recorded = await _record_access_event(_access_event(
+                request, auth_v2_http.legacy_identity(request), "unit_selected", brandId=action.brandId.strip(),
+                store=" ".join(action.store.strip().split())))
+        except HTTPException:        # trilha legada depende de SESSION_SECRET; a falha dela não bloqueia a seleção
+            recorded = False
+        return {"recorded": recorded}
     if require_session(request) != "franchise":
         raise HTTPException(status_code=403, detail="Registro disponível somente para franqueados.")
     identity = _get_identity(request)
@@ -1803,6 +1854,12 @@ async def get_price_overrides(request: Request) -> dict:
     # franquia, e a franquia precisa ver o que já cadastrou.
     role = require_session(request)
     overrides = await read_price_overrides()
+    if role == "franchise" and _v2_session(request) is not None:
+        payload = await read_current_payload()
+        return {"overrides": {
+            key: value for key, value in overrides.items()
+            if auth_v2_http.store_permission_ok(request, value.get("store"), "itens.ver", payload)
+        }}
     if role == "franchise":
         context = _get_franchise_context(request)
         if context is None:
@@ -1822,7 +1879,11 @@ async def set_price_override(action: PriceOverrideRequest, request: Request) -> 
     item = " ".join(action.item.strip().split())
     if not store or not item:
         raise HTTPException(status_code=400, detail="Informe a unidade e o item.")
-    if role == "franchise":
+    if role == "franchise" and _v2_session(request) is not None:
+        payload = await read_current_payload()
+        if not auth_v2_http.store_permission_ok(request, store, "precos.ajustar", payload):
+            raise HTTPException(status_code=403, detail="Você não pode ajustar preços desta unidade.")
+    elif role == "franchise":
         context = _get_franchise_context(request)
         if context is None or _store_key(context["store"]) != _store_key(store):
             raise HTTPException(status_code=403, detail="Você só pode ajustar preços da unidade selecionada.")
@@ -1851,6 +1912,14 @@ async def get_alert_ignores(request: Request) -> dict:
     role = require_session(request)
     rules = await read_alert_ignores()
     values = list(rules.values())
+    if role == "franchise" and _v2_session(request) is not None:
+        pairs = auth_v2_http.alert_scopes(request, _identify_brand, VALID_BRAND_IDS, _frontend_store_key)
+        return {"rules": [
+            rule for rule in values
+            if rule.get("scope") == "network"
+            or (rule.get("scope") == "brand" and rule.get("brandId") in pairs["brands"])
+            or (rule.get("scope") == "store" and rule.get("storeKey") in pairs["stores"])
+        ]}
     if role == "franchise":
         context = _get_franchise_context(request)
         if context is None:
@@ -2004,12 +2073,19 @@ async def feedback_responses(request: Request) -> PlainTextResponse:
 @app.get("/api/potential/session")
 async def potential_session_status(request: Request) -> dict:
     role = require_session(request)
+    if _v2_session(request) is not None:
+        return {"authorized": auth_v2_http.has_permission(request, "potencial.ver")}
     return {"authorized": role == "admin" or _has_potential_access(request)}
 
 
 @app.post("/api/potential/session")
 async def unlock_potential(action: PotentialAccessRequest, request: Request, response: Response) -> dict:
     role = require_session(request)
+    if _v2_session(request) is not None:
+        # No v2 o acesso ao Potencial é uma PERMISSÃO da conta; não existe senha adicional compartilhada.
+        if auth_v2_http.has_permission(request, "potencial.ver"):
+            return {"authorized": True}
+        raise HTTPException(status_code=403, detail="Sua conta não tem acesso ao Potencial.")
     if role == "admin":
         return {"authorized": True}
     configured_hash = os.getenv("FRANCHISE_POTENTIAL_PASSWORD_HASH", "").strip()
@@ -2039,6 +2115,12 @@ async def load_saved_data(request: Request) -> dict:
     response = {"hasData": True, **payload}
     if role != "franchise":
         return response
+    if _v2_session(request) is not None:
+        # v2: o ESCOPO vem das unidades que o servidor autoriza (id_unidades ∩ unidades confirmadas), nunca de cookie.
+        scope = auth_v2_http.request_scope(request)
+        if scope.empty:
+            return {"hasData": False, "rows": [], "reason": "sem_unidades_liberadas"}
+        return auth_v2_scope.scope_payload(response, scope)
     context = _get_franchise_context(request)
     if context is None:
         return redact_paused_revenue(response)
@@ -2059,6 +2141,11 @@ async def load_summary(request: Request) -> dict:
     response = {"hasData": True, **summary}
     if role != "franchise":
         return response
+    if _v2_session(request) is not None:
+        scope = auth_v2_http.request_scope(request)
+        if scope.empty:
+            return {"hasData": False, "reason": "sem_unidades_liberadas"}
+        return auth_v2_scope.scope_summary(response, scope)
     scoped = dict(response)
     scoped["networkHistory"] = []
     scoped["networkSummary"] = None
@@ -2092,7 +2179,12 @@ async def load_catalog_chunk(period: str, request: Request) -> dict:
     cube = legacy_chunks.get(period) if legacy_chunks is not None else await read_catalog_chunk(period)
     if cube is None:
         return {"hasData": False, "period": period, "catalogCube": None}
-    if role == "franchise":
+    if role == "franchise" and _v2_session(request) is not None:
+        scope = auth_v2_http.request_scope(request)
+        if scope.empty:
+            return {"hasData": False, "period": period, "catalogCube": None}
+        cube = auth_v2_scope.scope_chunk(cube, scope)
+    elif role == "franchise":
         context = _get_franchise_context(request)
         if context is None:
             cube = _redact_cube(cube)
@@ -2714,6 +2806,20 @@ async def ifood_sync(request: Request) -> dict:
         }
     except IFoodAPIError as error:
         raise api_error(error) from error
+
+
+def _auth_v2_mailer(to: str, subject: str, body: str) -> bool:
+    """Envio do link de redefinição (login v2) reaproveitando o SMTP já configurado. Falha => False (sem exceção)."""
+    sender = os.getenv("SMTP_FROM", "").strip() or os.getenv("SMTP_USER", "").strip()
+    try:
+        _send_emails(subject, body, [to], sender, "Portal Ital in House")
+        return True
+    except Exception:
+        return False
+
+
+if auth_v2_http is not None:
+    auth_v2_http.set_mailer(_auth_v2_mailer)
 
 
 @app.get("/{path:path}", include_in_schema=False)

@@ -2,6 +2,9 @@ fastapi==0.116.1
 httpx==0.28.1
 python-dotenv==1.1.1
 uvicorn[standard]==0.35.0
+# Login individual (v2) — atrás de AUTH_V2_ENABLED
+argon2-cffi==25.1.0
+psycopg2-binary==2.9.13
 vercel==0.7.1
 
 # Desenvolvimento e testes
