@@ -41,7 +41,8 @@ class IFoodSettings:
     token_margin: float = 120.0             # renova o token com esta folga antes de expirar
     snapshot_ttl: float = 30.0              # cache curto de catálogo para proteger o rate limit
     allowed_merchants: frozenset[str] = frozenset()   # vazio = qualquer loja autorizada ao app
-    writes_enabled: bool = False            # reservado: nenhuma escrita existe nesta etapa
+    writes_enabled: bool = False            # IFOOD_WRITES_ENABLED: desligado por padrão (escritas só na loja de teste)
+    test_merchant_id: str = ""              # IFOOD_TEST_MERCHANT_ID: ÚNICA loja em que escritas são aceitas
 
     @property
     def configured(self) -> bool:
@@ -65,6 +66,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> IFoodSettings:
             if not UUID_RE.fullmatch(part):
                 raise IFoodConfigError(f"{name} contém um ID de loja inválido")
             allowed.add(part)
+    test_merchant = str(env.get("IFOOD_TEST_MERCHANT_ID", "")).strip().lower()
     return IFoodSettings(
         client_id=str(env.get("IFOOD_CLIENT_ID", "")).strip(),
         client_secret=str(env.get("IFOOD_CLIENT_SECRET", "")).strip(),
@@ -78,4 +80,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> IFoodSettings:
         snapshot_ttl=_num(env, "IFOOD_SNAPSHOT_TTL", 30.0, 0.0, 600.0),
         allowed_merchants=frozenset(allowed),
         writes_enabled=str(env.get("IFOOD_WRITES_ENABLED", "")).strip().lower() in _TRUE,
+        test_merchant_id=test_merchant,
     )

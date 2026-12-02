@@ -35,7 +35,8 @@ from . import hosting
 from . import storage as object_storage
 from .catalog import items_to_csv, normalize_categories
 from .ifood_client import IFoodAPIError, IFoodClient
-from .ifood_api import routes as ifood_official_routes, runtime as ifood_official_runtime
+from .ifood_api import routes as ifood_official_routes, routes_write as ifood_homologation_routes, runtime as ifood_official_runtime
+from .ifood_api.audit import AuditTrail as IFoodAuditTrail
 
 # Login individual (v2): atrás de feature flag (AUTH_V2_ENABLED, desligada por padrão). Se a dependência opcional
 # (argon2-cffi) faltar, o v2 fica indisponível e o login legado segue funcionando sem alteração.
@@ -2663,8 +2664,23 @@ def _require_admin_session(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Apenas administradores podem consultar o iFood.")
 
 
-# Integração OFICIAL do iFood (somente leitura, administradores). Registrada antes do catch-all do frontend.
+def _ifood_actor(request: Request) -> str:
+    """Quem fez a operação, para a auditoria das escritas do iFood: id do usuário (login individual) ou o perfil legado."""
+    v2 = _v2_session(request)
+    return f"user:{v2.user.get('id')}" if v2 is not None else "admin-legado"
+
+
+def _ifood_audit_store():
+    """Armazenamento privado onde a auditoria das escritas é gravada (None sem credencial do estágio atual)."""
+    return _object_store() if BLOB_TOKEN else None
+
+
+# Integração OFICIAL do iFood (administradores). Registrada antes do catch-all do frontend.
+# Leitura: /api/ifood/official/*. Escritas de homologação do Catalog: /api/ifood/official/homologation/* — travadas no
+# backend (admin + estágio != produção + IFOOD_WRITES_ENABLED + loja de teste + confirmação explícita) e auditadas.
 app.include_router(ifood_official_routes.build_router(_require_admin_session))
+app.include_router(ifood_homologation_routes.build_write_router(
+    _require_admin_session, actor_of=_ifood_actor, audit=IFoodAuditTrail(_ifood_audit_store)))
 
 
 @app.get("/{path:path}", include_in_schema=False)

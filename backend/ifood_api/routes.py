@@ -1,4 +1,4 @@
-"""Rotas administrativas SOMENTE LEITURA da integração oficial (`/api/ifood/official/*`).
+"""Rotas administrativas de LEITURA da integração oficial (`/api/ifood/official/*`); as escritas de homologação ficam em routes_write.py.
 
 A autorização é injetada (`require_admin`) e roda ANTES de qualquer acesso ao iFood. Nenhum token, credencial ou
 corpo bruto é devolvido. Respostas com `Cache-Control: no-store`.
@@ -39,7 +39,8 @@ def build_router(require_admin: Callable[[Request], None]) -> APIRouter:
         s = rt.settings
         return {"configured": s.configured, "baseHost": urlparse(s.base_url).hostname,
                 "allowedMerchants": len(s.allowed_merchants), "restrictedToAllowlist": bool(s.allowed_merchants),
-                "writesEnabled": False, "mode": "read_only", "token": rt.tokens.status()}
+                "writesEnabled": s.writes_enabled, "mode": "homologation" if s.writes_enabled else "read_only",
+                "token": rt.tokens.status()}
 
     @router.get("/auth-check")
     async def auth_check(request: Request, response: Response, force: bool = False) -> dict:

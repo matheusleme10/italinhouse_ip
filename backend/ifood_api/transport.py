@@ -1,6 +1,8 @@
 """Camada HTTP: timeouts, retries com backoff exponencial + jitter, tratamento de 429/5xx e logs sem segredos.
 
-Só repete chamadas idempotentes (GET e o POST do token). Nunca registra cabeçalhos, corpo ou URL com IDs.
+Repete só falhas transitórias (timeout, rede, 429 e 5xx) com backoff; NUNCA repete 4xx (exceto 429), como pede o iFood.
+Escritas usam ids gerados pelo cliente (PUT /items é idempotente; categorias/pausas levam `id`), então repetir é seguro.
+Nunca registra cabeçalhos, corpo ou URL com IDs.
 """
 from __future__ import annotations
 
@@ -74,7 +76,8 @@ class Transport:
         return min(s.backoff_max, s.backoff_base * (2 ** (attempt - 1))) * (0.5 + 0.5 * self._jitter())
 
     async def send(self, method: str, path: str, *, label: str, headers: dict[str, str] | None = None,
-                   params: dict[str, Any] | None = None, data: dict[str, str] | None = None) -> httpx.Response:
+                   params: dict[str, Any] | None = None, data: dict[str, str] | None = None,
+                   json: Any = None, content: bytes | None = None) -> httpx.Response:
         """Devolve a resposta final. Status 429/5xx só viram erro depois de esgotar as tentativas; demais
         status (2xx/3xx/4xx) são devolvidos para o chamador mapear."""
         s = self.settings
@@ -84,7 +87,8 @@ class Transport:
             t0 = self._clock()
             wait: float | None = None
             try:
-                response = await self._http().request(method, path, headers=headers, params=params, data=data)
+                response = await self._http().request(method, path, headers=headers, params=params, data=data,
+                                                      json=json, content=content)
             except httpx.TimeoutException:
                 last_error = IFoodError("timeout", "O iFood demorou demais para responder.")
                 emit("ifood_http", route=label, attempt=attempt, outcome="timeout", elapsedMs=int((self._clock() - t0) * 1000))

@@ -5,7 +5,9 @@ query, corpo) e responde conforme regras registradas. Nenhum teste toca a rede r
 """
 from __future__ import annotations
 
+import copy
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -45,10 +47,16 @@ class Call:
 class FakeIFood:
     """Registra as chamadas e responde por regras `(método, sufixo do caminho) -> resposta ou função`."""
     rules: dict = field(default_factory=dict)
+    patterns: list = field(default_factory=list)
     calls: list[Call] = field(default_factory=list)
 
     def on(self, method: str, path: str, response) -> "FakeIFood":
         self.rules[(method.upper(), path)] = response
+        return self
+
+    def on_re(self, method: str, pattern: str, handler) -> "FakeIFood":
+        """Rota dinâmica: `handler(call, match)` (ids gerados pelo portal não são conhecidos de antemão)."""
+        self.patterns.append((method.upper(), re.compile(pattern), handler))
         return self
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -63,6 +71,11 @@ class FakeIFood:
         call = Call(request.method, path, dict(request.url.params), body, raw)
         self.calls.append(call)
         rule = self.rules.get((request.method, path))
+        if rule is None:
+            for method, regex, handler in self.patterns:
+                match = regex.fullmatch(path)
+                if method == request.method and match:
+                    return handler(call, match)
         if rule is None:
             return httpx.Response(404, json={"code": "NotFound", "message": f"sem regra para {request.method} {path}"})
         return rule(call) if callable(rule) else rule
@@ -82,3 +95,124 @@ def make_runtime(handler: Callable, **overrides):
     client = httpx.AsyncClient(base_url=settings.base_url, transport=httpx.MockTransport(handler))
     transport = Transport(settings, client=client, sleep=sleep, jitter=lambda: 1.0)
     return IFoodRuntime(settings, transport=transport), sleeps
+
+
+class FakeClock:
+    """Relógio determinístico: `sleep` avança o tempo (o teste não dorme de verdade)."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.sleeps: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class MemoryStore:
+    """ObjectStorage em memória (contrato de backend/storage.py) para testar a auditoria sem Blob."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.fail = fail
+
+    async def put(self, path, data, *, content_type, cache_max_age=0):
+        if self.fail:
+            raise RuntimeError("armazenamento indisponível")
+        self.objects[path] = data
+
+    async def get(self, path):
+        return self.objects.get(path)
+
+    async def get_many(self, paths, *, concurrency=12):
+        return [self.objects.get(p) for p in paths]
+
+    async def list_paths(self, prefix, *, limit):
+        return sorted(p for p in self.objects if p.startswith(prefix))[:limit]
+
+
+class CatalogStore:
+    """Mini-iFood com estado para o Catalog: PUT/GET flat/PATCH preço-status/categorias. `lag` = nº de leituras que ainda
+    devolvem o valor ANTIGO depois de um PATCH (simula a propagação)."""
+
+    def __init__(self, fake: "FakeIFood", merchant: str = TEST_MERCHANT, lag: int = 0) -> None:
+        self.items: dict[str, dict] = {}
+        self.categories: dict[str, dict] = {}
+        self.pending: dict[str, list] = {}
+        self.lag = lag
+        base = f"/catalog/v2.0/merchants/{merchant}"
+        uuid = r"[0-9a-f\-]{36}"
+        fake.on_re("POST", rf"{base}/catalogs/[^/]+/categories", self._create_category)
+        fake.on_re("PATCH", rf"{base}/catalogs/[^/]+/categories/({uuid})", self._patch_category)
+        fake.on_re("PUT", rf"{base}/items", self._put_item)
+        fake.on_re("GET", rf"{base}/items/({uuid})/flat", self._flat)
+        fake.on_re("PATCH", rf"{base}/items/price", self._price)
+        fake.on_re("PATCH", rf"{base}/items/status", self._status)
+
+    def _create_category(self, call, _m):
+        self.categories[call.body["id"]] = dict(call.body)
+        return httpx.Response(201, json=call.body)
+
+    def _patch_category(self, call, m):
+        if m.group(1) not in self.categories:
+            return httpx.Response(404, json={"code": "NotFound", "message": "Categoria não encontrada"})
+        self.categories[m.group(1)].update(call.body)
+        return httpx.Response(200, json=self.categories[m.group(1)])
+
+    def _put_item(self, call, _m):
+        body = call.body
+        if not isinstance(body, dict) or not body.get("item", {}).get("name", body.get("products", [{}])[0].get("name") if body.get("products") else None):
+            return httpx.Response(400, json={"code": "BadRequest", "message": "Campos obrigatórios ausentes"})
+        self.items[body["item"]["id"]] = copy.deepcopy(body)
+        return httpx.Response(200, json={})
+
+    def _flat(self, call, m):
+        item_id = m.group(1)
+        if item_id not in self.items:
+            return httpx.Response(404, json={"code": "NotFound", "message": "Item não encontrado"})
+        queue = self.pending.get(item_id)
+        if queue and queue[0] > 0:
+            queue[0] -= 1                                         # ainda propagando: devolve o estado antigo
+            return httpx.Response(200, json=queue[1])
+        return httpx.Response(200, json=copy.deepcopy(self.items[item_id]))
+
+    def _hold_old(self, item_id):
+        if self.lag:
+            self.pending[item_id] = [self.lag, copy.deepcopy(self.items[item_id])]
+
+    def _price(self, call, _m):
+        body = call.body
+        if body["itemId"] not in self.items:
+            return httpx.Response(404, json={"code": "NotFound", "message": "Item não encontrado"})
+        self._hold_old(body["itemId"])
+        item = self.items[body["itemId"]]["item"]
+        if body.get("price"):
+            item["price"] = body["price"]
+        for entry in body.get("priceByCatalog", []):
+            for mod in item.setdefault("contextModifiers", []):
+                if mod["catalogContext"] == entry["catalogContext"]:
+                    mod["price"] = {"value": entry["value"]}
+                    break
+            else:
+                item["contextModifiers"].append({"catalogContext": entry["catalogContext"], "status": item["status"], "price": {"value": entry["value"]}})
+        return httpx.Response(200, json=body)
+
+    def _status(self, call, _m):
+        body = call.body
+        if body["itemId"] not in self.items:
+            return httpx.Response(404, json={"code": "NotFound", "message": "Item não encontrado"})
+        self._hold_old(body["itemId"])
+        item = self.items[body["itemId"]]["item"]
+        if body.get("status"):
+            item["status"] = body["status"]
+        for entry in body.get("statusByCatalog", []):
+            for mod in item.setdefault("contextModifiers", []):
+                if mod["catalogContext"] == entry["catalogContext"]:
+                    mod["status"] = entry["status"]
+                    break
+            else:
+                item["contextModifiers"].append({"catalogContext": entry["catalogContext"], "status": entry["status"]})
+        return httpx.Response(200, json=body)
