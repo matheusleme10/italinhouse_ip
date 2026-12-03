@@ -1,8 +1,8 @@
 # Roteiro de testes manuais — homologação iFood (Catalog + Merchant)
 
-Versão 1 · 03/12/2026 · branch `dev/login-individual-ifood-oficial` · **somente Preview, somente loja de teste, nunca produção**.
+Versão 2 · 03/12/2026 (v2: **T-10 e V-12 — agenda de disponibilidade do produto**; nota de concorrência na Vercel em T-08) · branch `dev/login-individual-ifood-oficial` · **somente Preview, somente loja de teste, nunca produção**.
 
-Só está aqui o que **precisa de você**: o iFood de verdade, uma pessoa julgando a tela ou um vídeo com relógio. O resto já roda sozinho (756 testes Python, 74 de interface e 27 de navegador, todos com iFood simulado). A matriz completa está em `HOMOLOGACAO_IFOOD.md` (seções 4-A e 4-B); os códigos `T-` (operação) e `V-` (vídeos) citados lá são estes.
+Só está aqui o que **precisa de você**: o iFood de verdade, uma pessoa julgando a tela ou um vídeo com relógio. O resto já roda sozinho (802 testes Python, 95 de interface e 37 de navegador, todos com iFood simulado). A matriz completa está em `HOMOLOGACAO_IFOOD.md` (seções 4-A e 4-B); os códigos `T-` (operação) e `V-` (vídeos) citados lá são estes.
 
 ---
 
@@ -18,7 +18,7 @@ Só está aqui o que **precisa de você**: o iFood de verdade, uma pessoa julgan
 
 ---
 
-## Parte 1 — Operação pela listagem (T-01 a T-09)
+## Parte 1 — Operação pela listagem e agenda (T-01 a T-10)
 
 ### T-01 · Travas e loja liberada
 1. **Homologação iFood → Estado e travas.**
@@ -78,6 +78,7 @@ Só está aqui o que **precisa de você**: o iFood de verdade, uma pessoa julgan
 3. Clique em **Confirmar e executar** nas duas, o mais junto possível.
 
 **Esperado:** nenhuma janela mostra erro; uma mostra "Reativado e confirmado" e a outra "Nada a alterar"; o produto fica em Disponíveis; na auditoria, **um único** PATCH.
+**Atenção (limite conhecido, `HOMOLOGACAO_IFOOD.md` 5-E):** a fila vale só **dentro de uma instância** do backend na Vercel. Se as duas requisições caírem em instâncias diferentes, **dois** PATCH podem chegar ao iFood; isso **não** é defeito do teste: as duas telas ainda mostram o estado real lido do iFood. Se acontecer, registre as duas horas de auditoria e leve ao analista (pergunta C-22).
 **Evidência:** vídeo com as duas janelas lado a lado + auditoria.
 
 ### T-09 · Celular ou janela estreita
@@ -87,9 +88,30 @@ Só está aqui o que **precisa de você**: o iFood de verdade, uma pessoa julgan
 **Esperado:** sem rolagem lateral; cada produto vira um cartão (Categoria, Unidade, Preço, Situação); botão grande e fácil de tocar; resultado fixo no topo; menu navegável.
 **Evidência:** 2 prints ou gravação de tela do celular.
 
+### T-10 · Agenda de disponibilidade do produto (C-21)
+Use um **produto de teste com adicionais** (de preferência dedicado a este teste). **Atenção:** o portal não limpa agenda (como remover não está documentado); depois do teste deixe o produto com um turno **todos os dias 00:00–23:59** (valor de exemplo da documentação) e escolha horários que **cubram a hora em que você está testando**, para o produto não ficar fora do turno durante o teste.
+1. **Antes:** em **Integrações → leitura técnica**, leia o produto (`/flat`) e anote **preço, status, adicionais e agenda atual**. Tire um print.
+2. **Cardápio** → loja de teste → localize o produto → coluna **Agenda** → **Editar agenda**. (A tela relê o produto no iFood antes de abrir.)
+3. Monte **dois turnos**: Seg a Sex, 11:00–15:00 e Sáb e Dom, 18:00–22:00 (ajuste para cobrir a hora atual) → **Salvar agenda** → leia a confirmação (agenda atual × nova) → **Confirmar e executar**.
+4. Abra **Detalhes técnicos** do resultado.
+5. **Depois:** repita a leitura técnica do passo 1.
+6. Tente criar dois turnos que se sobrepõem no mesmo dia, depois um turno com fim antes do início, depois um turno sem nenhum dia marcado.
+7. Salve **a mesma agenda de novo**.
+8. Troque para o turno único "Todos os dias, 00:00–23:59" e salve (deixa o produto liberado).
+9. Anote o que **você observa** (não é critério): o produto aparece indisponível/em `unsellableItems` fora do turno? O que o `/flat` devolve para o horário (`11:00` ou `11:00:00`)?
+
+**Esperado:**
+- Passo 3: cartão verde **"Agenda salva e confirmada"**, tempo de leitura posterior ≤ 2000 ms; a coluna Agenda mostra "2 turnos"; a linha de integridade diz que preço, status e adicionais não mudaram.
+- Passo 4: o PATCH é `PATCH /catalog/v2.0/merchants/{merchantId}/items/{itemId}` com corpo **somente** `{"shifts":[…]}` (nada de preço, status ou adicionais).
+- Passo 5: **preço, status e adicionais idênticos ao passo 1**; só a agenda mudou, e é a que você enviou.
+- Passo 6: a própria tela recusa, junto ao turno, **sem enviar nada** (não aparece requisição na auditoria).
+- Passo 7: **"Nada a alterar"** (nenhum PATCH).
+- Passo 8: "Agenda salva e confirmada". Se aparecer **"Agenda não confirmada"** (vermelho) ou **"Agenda confirmada, mas outros campos mudaram"**, o resultado é honesto: **não repita**, tire print do cartão e dos detalhes técnicos e leve ao analista.
+**Evidência:** vídeo contínuo dos passos 2 a 5 + prints dos passos 1 e 5 + JSON de evidências + anotação do passo 9.
+
 ---
 
-## Parte 2 — Vídeos de homologação (V-01 a V-11)
+## Parte 2 — Vídeos de homologação (V-01 a V-12)
 
 Um vídeo por cenário, com relógio visível. Baixe o JSON de evidências ao fim de cada bloco. Procedimento detalhado: `HOMOLOGACAO_IFOOD.md`, seção 4 (coluna "Procedimento de teste").
 
@@ -106,6 +128,7 @@ Um vídeo por cenário, com relógio visível. Baixe o JSON de evidências ao fi
 | **V-09** Lote | Lotes → "Preencher com os itens carregados" → Enviar lote → acompanhar até "concluído" | falhas por produto listadas; mostrar os segundos. **100+ itens em ≤ 10 s exige loja com 100+ produtos** — o portal não cria produtos em massa; combine com o analista o que demonstrar | C-14 |
 | **V-10** Erros | Cenários de erro (5) + Validações locais | item inexistente 404, campos ausentes 400, preço inválido 400, JSON inválido 400, código duplicado 409 — cada um com HTTP + código + mensagem em português; validações locais aparecem como "não executado" | C-08, C-15 a C-19 |
 | **V-11** Merchant | Gestão da Loja: ver dados/status; criar interrupção; criar outra sobreposta (409); remover; ler e substituir horários | 201, 409 `InterruptionOverlap`, 204; horários substituídos e relidos | M-02 a M-06 |
+| **V-12** Agenda do produto | Cardápio → coluna Agenda → Editar agenda (2 turnos) → Salvar → Confirmar; depois **Integrações → leitura técnica** do mesmo produto; repetir a mesma agenda (T-10) | "Agenda salva e confirmada" ≤ 2 s; PATCH só com `shifts`; preço/status/adicionais iguais antes e depois; segunda vez "Nada a alterar". **Datas especiais:** o contrato do `Shift` não tem data — diga isso ao analista (pergunta 6) em vez de gravar | C-21 |
 
 ---
 
@@ -114,6 +137,6 @@ Um vídeo por cenário, com relógio visível. Baixe o JSON de evidências ao fi
 1. Baixe o JSON final (**Registro e evidências → Baixar evidências**) e, se quiser, carregue a auditoria do servidor.
 2. **Desligue as escritas:** remova `IFOOD_WRITES_ENABLED` e `IFOOD_TEST_MERCHANT_ID` do Preview e refaça o deploy.
 3. Abra o ticket de homologação no portal do desenvolvedor (Food): anexe os vídeos, o JSON e `HOMOLOGACAO_IFOOD.md`. Resposta em até 5 dias úteis.
-4. Leve ao analista as dúvidas da seção 8 do `HOMOLOGACAO_IFOOD.md`: **agenda de disponibilidade do item** (única funcionalidade ainda ausente), concorrência, grupos aninhados, idioma como um item por idioma, evidência por teste para 401/429/500, qual endpoint demonstrar como "lote".
+4. Leve ao analista as dúvidas da seção 8 do `HOMOLOGACAO_IFOOD.md`: **as 12 perguntas da agenda (seção 8-A; as que mais pesam: 2 (turno que passa da meia-noite), 5 (como limpar a agenda) e 6 (datas especiais))**, a concorrência entre instâncias (texto pronto na seção 5-E), grupos aninhados, idioma como um item por idioma, evidência por teste para 401/429/500, qual endpoint demonstrar como "lote".
 
-**Não há teste manual para a agenda de disponibilidade (C-21): ela ainda não existe no portal.**
+**Sobre a agenda (C-21):** ela existe no portal dentro do que o contrato documenta (turnos de horário + dias da semana). **Não** foram implementados, por falta de contrato: datas especiais, turno que atravessa a meia-noite e limpar a agenda. Se o analista exigir algum deles, a resposta dele define o próximo passo.

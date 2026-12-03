@@ -544,7 +544,7 @@ def opening_hours_body(merchant_id: str, data: Any) -> dict:
 # usam "00:00"–"23:59" e os sete dias `true`. `PATCH /items/{itemId}` é JSON Merge Patch: só o que vier no corpo muda — por isso o
 # corpo da agenda leva SOMENTE `shifts` (preço, status, adicionais e demais campos nunca entram). O que a documentação NÃO diz
 # (formato além de "HH:mm", virada de meia-noite, sobreposição, máximo de turnos, fuso, como limpar a agenda, datas especiais) NÃO é
-# assumido: estas regras são do PORTAL (conservadoras, nada é enviado fora delas) e estão listadas em HOMOLOGACAO_IFOOD.md §9.
+# assumido: estas regras são do PORTAL (conservadoras, nada é enviado fora delas) e estão listadas em HOMOLOGACAO_IFOOD.md §5-D e §8-A.
 SHIFT_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 SHIFT_FIELDS = ("startTime", "endTime", *SHIFT_DAYS)
 MAX_SHIFTS = 10                                                         # limite do PORTAL (a documentação não informa máximo)

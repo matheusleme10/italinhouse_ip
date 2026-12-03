@@ -1,10 +1,10 @@
 # Homologação iFood — módulo Catalog (restaurantes) e critérios aplicáveis do Merchant
 
-Versão 5 · 03/12/2026 (v2: conferência por leitura posterior — seção 5 · v3: classificação da disponibilidade — 5-A · v4: pausar/reativar pela listagem — 5-B · v5: revisão final, concorrência, filtro de adicionais, responsividade, testes de navegador e **matriz consolidada — 4-A/4-B/5-C**) · branch `dev/login-individual-ifood-oficial` · somente Preview/desenvolvimento, **nunca produção**.
+Versão 6 · 03/12/2026 (v6: **agenda de disponibilidade do produto — `shifts` (5-D)**, limite da trava de concorrência na Vercel (5-E) e `playwright-core` versionado · v2: conferência por leitura posterior — seção 5 · v3: classificação da disponibilidade — 5-A · v4: pausar/reativar pela listagem — 5-B · v5: revisão final, concorrência, filtro de adicionais, responsividade, testes de navegador e **matriz consolidada — 4-A/4-B/5-C**) · branch `dev/login-individual-ifood-oficial` · somente Preview/desenvolvimento, **nunca produção**.
 
 Documentação oficial usada: [Catalog – homologação](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/homologation) (reconferida em 03/12/2026), [Catalog – endpoints](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints) e [categorias de homologação](https://developer.ifood.com.br/en-US/docs/getting-started/homologation/categories). Onde o guia e o OpenAPI oficial divergem, o código segue o **OpenAPI** (seção 8).
 
-**Atalhos:** o que falta fazer → seção 8 · o que você precisa executar à mão → `ROTEIRO_TESTES_MANUAIS_HOMOLOGACAO.md` · como rodar os testes de navegador → `tests/e2e/README.md`.
+**Atalhos:** o que falta fazer → seção 8 · **o que perguntar ao analista sobre a agenda → 8-A** · contrato de `shifts` → 5-D · trava de concorrência na Vercel → 5-E · o que você precisa executar à mão → `ROTEIRO_TESTES_MANUAIS_HOMOLOGACAO.md` · como rodar os testes de navegador → `tests/e2e/README.md`.
 
 ---
 
@@ -92,6 +92,7 @@ Legenda de evidência: **V** = vídeo com data/hora do computador visível · **
 | C-18 | **JSON inválido** (400) | Cenário `invalid_json` (corpo truncado de propósito) | **Cenários de erro** → "JSON inválido" | V, J, A |
 | C-19 | **Conflito** de código externo (409 `CONFLICT`) | Cenário `duplicate_external_code` (exige categoria e o `externalCode` de um item existente) | **Cenários de erro** → "Código externo duplicado" | V, J, A |
 | C-20 | Tratamento de erros: `CONFLICT`/`NOT_FOUND`/`VALIDATION_ERROR` com mensagem clara; retry só p/ 5xx/timeout/429 com backoff; `Retry-After`; timeout ≤ 30 s | Erros do portal tipados (`validation` 422, `rejected` 422, `conflict` 409, `not_found` 404, `not_allowed` 403…) mantendo código e mensagem do iFood; backoff exponencial (3 tentativas), respeita `Retry-After`, 4xx nunca repete; orçamento total 25 s | Coberto por testes automatizados (seção 7); na tela, qualquer recusa mostra HTTP + código + mensagem | J, testes |
+| C-21 | Disponibilidade **programada**: regras por período (horários, dias da semana, datas especiais) | **v6:** agenda do produto (`item.shifts`) pela página **Cardápio**: `PATCH /items/{itemId}` (JSON Merge Patch) com **somente** `shifts`, conferência por leitura posterior ≤ 2 s e comparação dos demais campos antes × depois (seção 5-D). **Datas especiais não existem no contrato** do Catalog v2 (o turno só tem horário e dias da semana) — pergunta 6 da seção 8-A | **Cardápio** → abrir o produto (coluna **Agenda**) → **Editar agenda** → turnos e dias → **Salvar agenda** | V (`V-12`), J, A |
 
 ### Merchant (critérios aplicáveis)
 
@@ -111,7 +112,7 @@ Legenda de evidência: **V** = vídeo com data/hora do computador visível · **
 
 Revisão de 03/12/2026 contra a página oficial de critérios (reconferida no mesmo dia). Ela traz **critérios que a matriz anterior não listava** — C-21 a C-26, abaixo.
 
-**Legenda.** *Testes automatizados:* **PY** = Python (iFood simulado, 756) · **JS** = interface (74) · **E2E** = navegador de verdade contra o backend real com iFood simulado (27). *Validação real* (loja de teste, iFood de verdade): ✔ feita · ◐ parcial · ✖ não feita. *Pendência:* **Nenhuma** · **Validação real** (código pronto e testado; falta rodar na loja de teste — ver os roteiros `T-`/`V-` em `ROTEIRO_TESTES_MANUAIS_HOMOLOGACAO.md`) · **Analista** (depende de confirmação do iFood) · **Implementar** (falta código).
+**Legenda.** *Testes automatizados:* **PY** = Python (iFood simulado, 802) · **JS** = interface (95) · **E2E** = navegador de verdade contra o backend real com iFood simulado (37). *Validação real* (loja de teste, iFood de verdade): ✔ feita · ◐ parcial · ✖ não feita. *Pendência:* **Nenhuma** · **Validação real** (código pronto e testado; falta rodar na loja de teste — ver os roteiros `T-`/`V-` em `ROTEIRO_TESTES_MANUAIS_HOMOLOGACAO.md`) · **Analista** (depende de confirmação do iFood) · **Implementar** (falta código).
 
 | ID | Implementado | Testes automatizados | Validação real | Pendência |
 |---|---|---|---|---|
@@ -130,8 +131,8 @@ Revisão de 03/12/2026 contra a página oficial de critérios (reconferida no me
 | C-14 lote, 100+ itens em ≤ 10 s | Sim (`PATCH /products/price\|status`, até 500 linhas, acompanhamento a cada 1 s) | PY (corpo, limites, polling, lote grande barrado) | ✖ | Validação real (`V-09`) — exige loja com 100+ produtos; **Analista**: o guia diz "`PATCH /items/price` … vários itens numa chamada", mas a página de endpoints define `/items/price` como **um** item e `/products/price` como lote — confirmar qual demonstrar |
 | C-15…C-19 cenários de erro (404, campos ausentes, preço inválido, JSON inválido, 409) | Sim | PY, JS | ✖ | Validação real (`V-10`) |
 | C-20 tratamento de erros, retry, timeout | Sim (409/404/422 tipados; retry só 5xx/429/timeout com backoff e `Retry-After`; 4xx nunca repete; orçamento 25 s) | PY | ✖ (401/429/500 reais não são provocáveis com segurança) | **Analista**: aceitar evidência por teste. O guia ilustra 4 tentativas (imediata, 1 s, 2 s, 4 s); o portal usa 3 — alinhamento opcional, não feito |
-| **C-21** disponibilidade **programada** (horários, dias da semana, datas especiais) | **Não** (só horário de funcionamento da **loja**, M-06) | — | ✖ | **Implementar** + **Analista** (contrato do campo `shifts` do item) — ver seção 8, item 1 |
-| **C-22** requisições **concorrentes** ("thread safety") | Sim (v5): trava por item/adicional no servidor — seção 5-C | PY (8), E2E (2 abas → 1 único PATCH) | ✖ (não vale provocar na loja real) | **Analista**: confirmar que a trava por processo basta; **Implementar** só se exigirem garantia entre instâncias |
+| **C-21** disponibilidade **programada** (horários, dias da semana, datas especiais) | **Sim (v6):** agenda do produto por turnos (horário + dias da semana) em `item.shifts`, nos detalhes do produto no Cardápio; PATCH só com `shifts`; leitura posterior; integridade de preço/status/adicionais; fila por item. **Datas especiais: sem contrato** (o `Shift` não tem data) — seção 5-D | PY (46), JS (21), E2E (10) | ✖ | Validação real (`V-12`, `T-10`) + **Analista** (seção 8-A: formato do horário, meia-noite, sobreposição, como limpar, **datas especiais**, onde o item fora do turno aparece) |
+| **C-22** requisições **concorrentes** ("thread safety") | Sim (v5): trava por item/adicional no servidor — seção 5-C; a agenda entra na mesma fila (v6). **Vale só dentro de um processo; na Vercel (serverless) não é garantia entre instâncias — seção 5-E** | PY (8 + 2), E2E (2 abas → 1 único PATCH; agenda × pausa do mesmo produto) | ✖ (não vale provocar na loja real) | **Analista**: confirmar que a trava por processo basta (texto pronto na 5-E); **Implementar** só se exigirem garantia entre instâncias |
 | **C-23** comportamento no limite de requisições (429) | Sim (respeita `Retry-After`, backoff, 4xx não repete) | PY | ✖ | **Analista** (evidência por teste) |
 | **C-24** timeout > 30 s | Sim (conexão 5 s, leitura 20 s, orçamento total 25 s) | PY | ✖ | Nenhuma |
 | **C-25** estrutura: grupos **aninhados** (grupo dentro de opção), tipos de dado | Parcial: grupo → opções; **não** há grupo dentro de opção | PY | ✖ | **Analista**: confirmar se a checklist se aplica ao cardápio da loja; **Implementar** só se exigirem |
@@ -150,6 +151,7 @@ Revisão de 03/12/2026 contra a página oficial de critérios (reconferida no me
 | Feedback, carregamento, erros | Sim (mensagem única por falha, sem UUID/HTTP à vista; "Tentar novamente"; respostas atrasadas de outra unidade são descartadas) | JS, E2E (falha 500, listagem que falha, corrida entre unidades) | ✖ | — |
 | Responsividade | Sim (≤ 700 px: linhas viram cartões, botões grandes; sem rolagem lateral em 1366/820/390 px) | E2E (3 tamanhos) | ✖ | `T-09` |
 | Interface operacional × técnica | Sim (UUID, payload, códigos e tentativas só em "Detalhes técnicos", recolhidos, para administração) | JS, E2E | ✖ | — |
+| Agenda de disponibilidade do produto (v6) | Sim (coluna **Agenda** nos detalhes do produto no Cardápio: todos consultam, a administração com escrita liberada edita; confirmação mostra agenda atual × nova; resultado fixo no topo; detalhes técnicos recolhidos) | PY, JS, E2E (10 cenários, inclusive celular) | ✖ | `T-10`, `V-12` |
 
 ---
 
@@ -262,6 +264,56 @@ Nada do contrato com o iFood mudou: o PATCH mínimo, a janela de 2 s (nunca ampl
 
 ---
 
+## 5-D. Agenda de disponibilidade do produto — `shifts` (v6)
+
+**Fonte do contrato.** OpenAPI oficial do Catalog v2.0 (lido em 02/12/2026) e guia de homologação. Em 03/12/2026 o site do desenvolvedor passou a exigir verificação humana (Cloudflare) para o acesso automatizado e **isso não foi contornado**: os detalhes finos do esquema `Shift` (padrão do horário, máximos, descrições) não puderam ser relidos e estão marcados como pergunta na seção 8-A. Nada abaixo foi inventado: o que não está documentado aparece na coluna da direita e o portal **não** o assume.
+
+| Tema | Documentado | Não documentado (o portal não assume) |
+|---|---|---|
+| Estrutura do turno | `Shift` = `startTime` (string), `endTime` (string), `monday`…`sunday` (boolean) — **todos obrigatórios**. Exemplo oficial: `"00:00"`–`"23:59"` com os sete dias `true` | formato além de `HH:mm` (segundos?), padrão/regex, `24:00` |
+| Vários turnos | `shifts` é uma **lista** de `Shift` (no `item` do `PUT /items`, no corpo do `PATCH /items/{itemId}` e na leitura) | máximo de turnos; sobreposição no mesmo dia; turno que passa da meia-noite; fuso horário |
+| Escrever só a agenda | `PATCH /catalog/v2.0/merchants/{merchantId}/items/{itemId}` — **JSON Merge Patch (RFC 7386)**; corpo `{status?, price?, externalCode?, index?, shifts?}`; 200 sem corpo; "só os campos informados são atualizados, os omitidos permanecem". Não está marcado *deprecated* | como **limpar** a agenda (`[]`? `null`? turno "dia todo"?) — por isso o portal não limpa |
+| Por que não `PUT /items` | aceita `item.shifts`, mas **substitui o item inteiro** (preço, adicionais, contextos…): enviar a agenda por ele poderia sobrescrever dados do produto | — |
+| Leitura | `GET /items/{itemId}/flat` devolve `item.shifts` (opcional); a listagem `categories?includeItems=true` traz `shifts` por item | o que o `/flat` devolve para item **sem** agenda (campo ausente, `[]`, turno "dia todo") |
+| Canal de venda | `contextModifiers` **não** têm `shifts`: a agenda é do **item**, igual em todos os canais | agenda por canal/catálogo |
+| Datas especiais | o critério de homologação cita "datas especiais" | **não há campo de data no `Shift`** nem outro endpoint no que foi lido — não implementado |
+| Efeito na venda | a página de erros cita "Availability by shift covers the current time" | se o item fora do turno fica `UNAVAILABLE`, aparece em `unsellableItems` (e com qual código); propagação esperada |
+
+**O que o portal faz (regras do PORTAL, não do iFood).**
+
+- **Corpo:** exatamente `{"shifts": [...]}`, com os 9 campos de cada turno, horário `HH:mm`. Preço, status, adicionais e qualquer outro campo **nunca** vão junto.
+- **Recusa local** (nada é enviado): lista vazia (limpar não é documentado), campo fora do contrato (inclui qualquer tentativa de data), horário fora de `HH:mm`, fim ≤ início (inclui virada de meia-noite: criar dois turnos), nenhum dia marcado, turnos do mesmo dia que se sobrepõem, mais de 10 turnos (limite do portal), item que não é UUID v4.
+- **Fluxo:** as 5 travas → lê o item (`GET /flat`) → se a agenda já é a mesma (ordem e segundos `:00` ignorados) **não envia** (`unchanged`) → `PATCH /items/{itemId}` → leitura posterior (a cada 0,4 s, até 2 s, **janela nunca ampliada**) → confere a agenda **e** compara, antes × depois, os campos estáveis: `status`, `price`, `externalCode`, `index`, `categoryId`, `productId`, `contextModifiers`, `optionGroups`, `options`, `products`.
+- **Desfechos** (o HTTP 200 nunca basta): `confirmed` · `unchanged` · `not_confirmed` (200, mas a agenda não apareceu na leitura) · `unverified` (não foi possível reler) · `altered` (agenda confirmada, mas outro campo mudou — o cartão nomeia o campo; pode ser edição simultânea fora do portal, e o corpo enviado continuou só com `shifts`).
+- **Disponibilidade:** a agenda **não** altera o status (pausa manual) nem a classificação da página Disponibilidade; o portal não inventa "fechado por agenda". A regra única continua sendo status/`unsellableItems` (5-A). O snapshot passa a expor `shifts` só para leitura.
+- **Concorrência:** mesma fila por item de pausar/reativar (5-C, item 7): agenda e pausa do mesmo produto nunca se cruzam e nenhuma desfaz a outra (teste PY e E2E por HTTP). Limite da trava: 5-E.
+- **Auditoria e evidência:** ação `item.schedule` em `ifood-audit/…` (corpo, conferência com `integrity`, sem credenciais); mesma entrada no JSON de evidências da sessão.
+- **Tela:** **Cardápio** → coluna **Agenda** em cada produto (todos consultam; sem agenda informada aparece "Agenda não informada"). A administração com escrita liberada vê **Editar agenda**: abre relendo o produto no iFood (o rascunho parte do que o iFood tem agora), turnos com início/fim e sete dias, "Todos os dias, 00:00–23:59" (valor de exemplo da documentação), confirmação com agenda atual × nova, cartão de resultado fixo no topo e detalhes técnicos recolhidos. Em loja que não é a de teste o botão fica desabilitado e explicado. Nenhuma outra página foi alterada.
+
+**Provas:** PY `tests/test_ifood_item_schedule.py` (46) · JS `tests/js/ifood-schedule.test.mjs` (21) · E2E "agenda de disponibilidade do produto" (10). Validação real na loja de teste: `T-10` e `V-12` (roteiro).
+
+---
+
+## 5-E. Trava de concorrência: o que garante e o que NÃO garante na Vercel (v6)
+
+**O que é.** `backend/ifood_api/concurrency.py` guarda um `asyncio.Lock` por *loja + item* **na memória do processo Python**. Ela serve para pausar, reativar, alterar preço/status dos formulários e salvar agenda do mesmo produto não se cruzarem (5-C, item 7; 5-D).
+
+**Limite na Vercel (serverless).** O backend roda em funções serverless. Cada instância tem a sua própria memória; a plataforma pode atender duas requisições simultâneas na mesma instância ou em instâncias diferentes e **não existe memória compartilhada entre elas**; instâncias também são criadas e descartadas entre requisições. Não dá para assumir qual caso ocorre. Portanto:
+
+| Situação | O que acontece |
+|---|---|
+| Duas operações no mesmo produto **na mesma instância** | entram em fila; a segunda relê o item e, se já está como pedido, responde "Nada a alterar" (testado em PY e por HTTP real no E2E) |
+| Duas operações no mesmo produto em **instâncias diferentes** | **a trava não existe entre elas**: os dois PATCH chegam ao iFood; vale o último a ser gravado pelo iFood (cada PATCH é um merge mínimo, só os campos da operação) |
+| Depois disso | cada operação confere o estado real por leitura posterior: se o resultado da outra a atrapalhou, ela relata `not_confirmed` ou `altered`/`blocked` — **o portal nunca afirma sucesso sem ler o iFood**; as duas ficam na auditoria; nenhuma escrita em banco local é corrompida (não há) |
+
+**Por que é aceitável agora.** Escrita só na loja de teste, só em Preview, só por administrador, com confirmação humana a cada operação e volume mínimo: a janela de corrida é de poucos segundos. **Não vale como exclusão mútua para lógica futura** (ex.: automações, lotes disparados por agenda).
+
+**Decisão desta etapa.** Nenhuma infraestrutura adicional foi criada (pedido do Matheus). Caminhos futuros, se o analista exigir garantia entre instâncias (C-22) ou o uso crescer — todos mantendo a portabilidade para AWS (a escolha fica em configuração, como `backend/storage.py`): trava distribuída em armazenamento compartilhado (Redis/Upstash; no PostgreSQL, `pg_advisory_lock`; na AWS, DynamoDB com escrita condicional ou ElastiCache) ou concorrência otimista (enviar só se o estado lido não mudou).
+
+**Texto pronto para o analista (C-22):** "A integração serializa escritas por item dentro de cada processo e sempre confere o resultado por leitura posterior do iFood. Em hospedagem serverless com várias instâncias não há exclusão mútua entre instâncias; o iFood segue como fonte da verdade e cada operação relata o estado real. Isso atende o critério ou vocês exigem exclusão entre instâncias?"
+
+---
+
 ## 6. Roteiro de gravação dos vídeos (ordem sugerida)
 
 > Os passos detalhados, resultados esperados e evidências de cada vídeo (`V-01` … `V-11`) e dos testes operacionais (`T-01` … `T-09`) estão em `ROTEIRO_TESTES_MANUAIS_HOMOLOGACAO.md`. A lista abaixo é a ordem e o mapa para a seção 4.
@@ -279,6 +331,7 @@ Mantenha o relógio do computador visível (o painel também exibe um). Um víde
 9. **Lote** — 100+ produtos, mostrando os segundos até "concluído" (C-14).
 10. **Cenários de erro** — os cinco cenários e as validações locais (C-08, C-15 a C-19).
 11. **Merchant** — interrupção (criar, sobrepor, remover) e horários (M-03 a M-06), mais leituras de loja/status (M-02).
+12. **Agenda de disponibilidade do produto** — editar turnos e dias no Cardápio, ver "Agenda salva e confirmada" e a agenda lida do iFood (C-21; `V-12`).
 
 Antes de gravar, confirme com o Matheus qual será a loja de teste e que a flag foi ligada no Preview.
 
@@ -300,16 +353,18 @@ Antes de gravar, confirme com o Matheus qual será a loja de teste e que a flag 
 
 | Concorrência (v5) | `tests/test_ifood_concurrency.py` | trava por chave (serializa a mesma, não bloqueia outras, limpa e libera em falha), duas reativações simultâneas = 1 PATCH (`confirmed` + `unchanged`), ações opostas em ordem, itens diferentes em paralelo, escrita que falha libera a trava, formulários de status na mesma fila |
 | Interface (v5) | `tests/js/ifood-pages.test.mjs` (16) | filtro de adicionais, motivo não informado, rótulos `data-label`/nota de adicionais, cartão de resultado "atualizando"/fixo, mensagens de erro e "conectando" |
-| **Navegador (v5)** | `tests/e2e/ifood-portal.e2e.mjs` (27) | navegação e páginas de monitoramento preservadas; selecionar unidade → localizar → pausar/reativar → confirmar → números e listas atualizados (PATCH exato, auditoria); categoria pausada, restrição que persiste, HTTP 200 sem propagação, propagação lenta, falha 500; Cardápio × Disponibilidade e filtros; adicionais; corrida entre unidades; duas abas no mesmo item; operacional × técnico; 1366/820/390 px |
+| **Navegador (v5; +10 da agenda na v6)** | `tests/e2e/ifood-portal.e2e.mjs` (37) | navegação e páginas de monitoramento preservadas; selecionar unidade → localizar → pausar/reativar → confirmar → números e listas atualizados (PATCH exato, auditoria); categoria pausada, restrição que persiste, HTTP 200 sem propagação, propagação lenta, falha 500; Cardápio × Disponibilidade e filtros; adicionais; corrida entre unidades; duas abas no mesmo item; operacional × técnico; 1366/820/390 px; **agenda:** editar e salvar (PATCH só com `shifts`, preço/status/adicionais intactos, lista relida), item com adicionais, sobreposição recusada na tela, validações, 200 sem propagação, propagação lenta, campo alterado, outra loja desabilitada, agenda × pausa por HTTP real, celular |
 | Isolamento do ambiente (v5) | `tests/conftest.py` | remove `IFOOD_*` antes de cada teste (nenhum teste enxerga credenciais reais) |
+| **Agenda — backend (v6)** | `tests/test_ifood_item_schedule.py` (46) | corpo só com `shifts` (9 campos), 18 recusas locais (horário, meia-noite, sobreposição, nenhum dia, data, campo extra, vazio, limite) e id fora de UUID v4, leitura normalizada, PATCH em `/items/{id}`, **preço/status/índice/contextos/adicionais intactos**, substituição da lista, "nada a alterar" (ordem/segundos), propagação lenta ≤ 2 s, janela não ampliada (`not_confirmed`), `unverified`, **campo alterado fora da agenda** (`altered`), item inexistente, classificação de disponibilidade inalterada, travas (flag, estágio, loja, confirmação) sem nenhuma chamada, auditoria sem segredo, **agenda × pausa na mesma fila** e dois pedidos iguais = 1 PATCH, rotas (admin, produção, validação) |
+| **Agenda — interface (v6)** | `tests/js/ifood-schedule.test.mjs` (21) | leitura/normalização, resumo, validação igual à do servidor, edição do rascunho (sempre ≥ 1 turno, limite), corpo só com `shifts`, PATCH com cabeçalho de confirmação, desfechos (200 ≠ sucesso), recusas, evidência, render (consulta para todos; edição só admin com escrita liberada; erros junto ao turno; confirmação; resultado e detalhes técnicos recolhidos; página Cardápio) |
 
-Resultado da última execução (03/12/2026): **756 testes Python**, **74 testes JS** e **27 testes de navegador** passando; `vite build` sem erros. Comandos:
+Resultado da última execução (03/12/2026): **802 testes Python**, **95 testes JS** e **37 testes de navegador** passando; `vite build` sem erros. Comandos:
 
 ```
 python -m pytest -q
 npm run test:js
 npm run build
-npm install --no-save playwright-core   # só para o e2e
+npm ci                                   # instala exatamente o package-lock.json (inclui playwright-core 1.65.2, versão exata)
 npm run test:e2e
 ```
 
@@ -321,24 +376,22 @@ Todos usam HTTP simulado: **nenhuma chamada real ao iFood é feita pelos testes*
 
 ## 8. Pendências reais, classificadas (revisão de 03/12/2026)
 
-**Precisa implementar (falta código):**
+**Precisa implementar (falta código):** nada obrigatório. A **disponibilidade programada (C-21)** foi implementada na v6 (seção 5-D). Só se o analista responder o contrário na seção 8-A é que haverá acréscimo: **limpar a agenda**, **turno que passa da meia-noite** e **datas especiais** estão bloqueados por perguntas (2, 5 e 6) — o portal não os oferece porque o contrato não os documenta.
 
-1. **Disponibilidade programada do item (C-21).** O guia lista "Availability scheduling — regras por período (horários, dias da semana, datas especiais)" entre as capacidades de produção, **sem** o rótulo "se aplicável"; a página de erros cita "Availability by shift covers the current time". O portal só tem horário de funcionamento da **loja** (M-06); não existe agenda do **item** (campo `shifts` no `PUT /items`). Antes de implementar é preciso o contrato exato (formato dos turnos, se "datas especiais" existem no Catalog v2 e como o item volta no `GET /flat`): perguntar ao analista ou ler o OpenAPI do Catalog v2. É a **única funcionalidade de homologação ainda ausente**.
-
-**Depende só de validação real na loja de teste (código pronto e testado em simulação):** C-04 a C-07, C-09, C-10 (reativação v4 contra o iFood real), C-12, C-13, C-14, C-15 a C-19, M-01 a M-06. Roteiros `T-` e `V-`.
+**Depende só de validação real na loja de teste (código pronto e testado em simulação):** C-04 a C-07, C-09, C-10 (reativação v4 contra o iFood real), C-12, C-13, C-14, C-15 a C-19, **C-21 (agenda — `V-12`/`T-10`)**, M-01 a M-06. Roteiros `T-` e `V-`.
 
 **Depende de confirmação do analista (sem código a escrever agora):**
 
-2. Concorrência (C-22): basta a trava por processo? · grupos aninhados e tipos de dado (C-25) · multi-catálogo/PIZZA/combos (C-26) · idioma como "um item por idioma" (C-13) · evidência de 401/429/500 por teste (M-01, M-07, C-20, C-23) · quantidade de tentativas do retry (guia ilustra 4; portal usa 3) · qual endpoint demonstrar como "lote" (C-14, ponto 1 abaixo).
+2. **Agenda (C-21): perguntas 1 a 12 da seção 8-A** · Concorrência (C-22): basta a trava por processo? (texto pronto na 5-E) · grupos aninhados e tipos de dado (C-25) · multi-catálogo/PIZZA/combos (C-26) · idioma como "um item por idioma" (C-13) · evidência de 401/429/500 por teste (M-01, M-07, C-20, C-23) · quantidade de tentativas do retry (guia ilustra 4; portal usa 3) · qual endpoint demonstrar como "lote" (C-14, ponto 1 abaixo).
 
-**Pendências de organização (não bloqueiam a homologação):** migrar o cliente legado `backend/ifood_client.py` de `include_items` para `includeItems` (ponto 7); trava distribuída entre instâncias (só se exigida, seção 5-C); o teste do roteiro `T-09` em celular físico.
+**Pendências de organização (não bloqueiam a homologação):** migrar o cliente legado `backend/ifood_client.py` de `include_items` para `includeItems` (ponto 7); trava distribuída entre instâncias (só se exigida, seções 5-C e 5-E); o teste do roteiro `T-09` em celular físico.
 
 ### Detalhes e riscos conhecidos
 
 1. **`PATCH /items/price` e `/items/status`** estão marcados como *deprecated* no OpenAPI, mas são os citados nos critérios de homologação; foram usados como no critério. Se o analista rejeitar, o plano B já existe na tela: a aba **Lotes** altera preço/status de um único produto com `PATCH /products/price|status` (uma linha), sem nova programação.
 2. **Divergências guia × OpenAPI** (seguimos o OpenAPI): posição de `min`/`max` (no grupo de adicionais), caminho de categorias e formato do lote (`batchId` + `GET /batch/{id}` com `batchStatus`). Na reconferência de 03/12/2026 a página de endpoints ainda exemplifica a listagem de categorias com `include_items=true`, enquanto a loja de teste só devolveu os itens com `includeItems=true` (seção 1) — mencionar ao analista, se perguntarem.
 3. **Não aplicável a restaurantes sem pizza/combos:** template `PIZZA` (categorias criadas com `DEFAULT`), combos e multi-catálogo. Se o iFood exigir algum desses para a loja, é um acréscimo isolado.
-4. **Agenda de disponibilidade do item (`shifts`): não implementada** — o guia a lista como critério (ver "Precisa implementar" acima). **Concorrência: implementada na v5** (trava por item no servidor, seção 5-C), com o limite de valer por processo.
+4. **Agenda de disponibilidade do item (`shifts`): implementada na v6** (seção 5-D), dentro do que o contrato documenta; as lacunas estão em 8-A. **Concorrência: implementada na v5** (trava por item no servidor, seção 5-C), com o limite de valer por processo — na Vercel não é garantia entre instâncias (seção 5-E).
 5. **100+ itens em ≤ 10 s (C-14):** exige que a loja de teste tenha 100 ou mais produtos; o portal **não cria produtos em massa** (fora do escopo). Se a loja tiver menos, demonstrar com o que existir e alinhar com o analista.
 6. **401/429/500 reais (M-01, M-07):** não há como provocá-los com segurança pela tela; a evidência é por teste automatizado e pelos logs. Confirmar se o iFood aceita.
 7. **Cliente legado `backend/ifood_client.py`** (usado pela extração/scripts antigos) ainda envia `include_items`. Foi mantido intacto para não mexer na fonte atual do dashboard; vale migrá-lo para `includeItems` numa tarefa à parte.
@@ -346,12 +399,35 @@ Todos usam HTTP simulado: **nenhuma chamada real ao iFood é feita pelos testes*
 
 ---
 
+### 8-A. O que perguntar ao analista do iFood sobre a agenda (C-21) — antes de ampliar
+
+O que já está implementado só usa o que o OpenAPI documenta (5-D). As perguntas abaixo **não têm resposta na documentação**; as marcadas **[bloqueia]** impedem uma ampliação (hoje o portal recusa ou não oferece), as demais **[confirma]** apenas validam o que o portal já faz.
+
+| # | Pergunta exata | O que o portal faz hoje |
+|---|---|---|
+| 1 | **[confirma]** Os campos `startTime`/`endTime` aceitam só `HH:mm` ou também `HH:mm:ss`? Existe padrão (regex) no esquema? `24:00` vale como fim do dia, ou o fim do dia é `23:59`? | Envia só `HH:mm` (00:00 a 23:59); na leitura tolera `HH:mm:00` |
+| 2 | **[bloqueia]** Um turno pode atravessar a meia-noite (ex.: 22:00–02:00)? Se sim, ele vale para o dia em que começa? | Recusa localmente (fim ≤ início); orienta criar dois turnos |
+| 3 | **[confirma]** Turnos que se sobrepõem no mesmo dia são aceitos, mesclados ou rejeitados (qual HTTP e código)? Há máximo de turnos por item? | Recusa sobreposição localmente; máximo de 10 turnos é do portal |
+| 4 | **[confirma]** Os horários são interpretados no fuso da loja? | Não converte nada |
+| 5 | **[bloqueia]** Como **remover** a agenda de um item: `shifts: []`, `shifts: null` (merge patch remove o campo) ou um turno 00:00–23:59 com os sete dias? E o que o `GET /items/{id}/flat` devolve para item **sem** agenda (campo ausente, `[]` ou turno "dia todo")? | Não limpa: sempre mantém ao menos um turno; na leitura, ausente = "Agenda não informada" |
+| 6 | **[bloqueia]** O critério cita **datas especiais**, mas o `Shift` só tem horário e dias da semana. Existe outro campo/endpoint no Catalog v2 para datas pontuais (feriados), ou a expectativa é usar interrupções/horários da loja do Merchant? | Não implementado: sem contrato, nenhum campo de data é aceito |
+| 7 | **[confirma]** Fora do turno, como o item aparece: `item.status` continua `AVAILABLE`? Entra em `unsellableItems` (com qual restrição)? A mensagem "Availability by shift covers the current time" corresponde a qual operação? | A agenda não altera a classificação de disponibilidade (status/`unsellableItems`); nada é presumido |
+| 8 | **[confirma]** O limite de propagação de 2 s também vale para a agenda? | Leitura posterior em até 2 s; sem confirmação = `not_confirmed` |
+| 9 | **[confirma]** O endpoint esperado para a agenda é `PATCH /items/{itemId}` (merge patch) com só `shifts`, ou vocês esperam `PUT /items` com `item.shifts`? | `PATCH /items/{itemId}` só com `shifts` (o `PUT` substituiria o item inteiro) |
+| 10 | **[confirma]** A agenda é por item (igual em todos os canais) ou pode ser por canal/catálogo (DEFAULT, WHITELABEL, INDOOR)? | Por item (os `contextModifiers` não têm `shifts`) |
+| 11 | **[confirma]** Adicionais (opções) e categorias podem ter agenda própria? | Só o produto |
+| 12 | **[confirma]** O que devem ver no vídeo de C-21: criar a agenda, lê-la no `/flat`, vê-la no app do consumidor? | `V-12` grava criar → ler → alterar |
+
+**A reler no OpenAPI quando for possível** (o site passou a pedir verificação humana para o acesso automatizado; não foi contornado): descrição, padrão e máximos do esquema `Shift`, e se `shifts` é obrigatório no `PUT /items`. Quem tiver o navegador com a verificação feita pode reabrir *Referências → Catalog → PATCH `/items/{itemId}`* e o esquema `Shift`.
+
+---
+
 ## 9. Referência rápida de rotas (todas exigem administrador)
 
 Leitura: `GET /api/ifood/official/homologation/status` · `/audit` · `/merchants/{id}/items/{itemId}` · `/merchants/{id}/batch/{batchId}` · `/merchants/{id}/interruptions` · `/merchants/{id}/opening-hours`.
 
-Escrita (exigem as 5 travas + `X-Portal-Confirm-Write`): `POST …/catalogs/{catalogId}/categories` · `PATCH …/catalogs/{catalogId}/categories/{categoryId}` · `PUT …/items` · `POST …/items/languages` · `PATCH …/items/{itemId}/price|status` · `PATCH …/options/{optionId}/price|status` · `POST …/availability/{item|option}/{id}` (pausar/reativar pela listagem) · `POST …/batch/{price|status}` · `POST …/error-scenarios/{nome}` · `POST …/interruptions` · `DELETE …/interruptions/{id}` · `PUT …/opening-hours` (prefixo `/api/ifood/official/homologation/merchants/{merchantId}`).
+Escrita (exigem as 5 travas + `X-Portal-Confirm-Write`): `POST …/catalogs/{catalogId}/categories` · `PATCH …/catalogs/{catalogId}/categories/{categoryId}` · `PUT …/items` · `POST …/items/languages` · `PATCH …/items/{itemId}/price|status` · `PATCH …/items/{itemId}/schedule` (agenda; o PATCH enviado ao iFood é `PATCH /items/{itemId}` só com `shifts`) · `PATCH …/options/{optionId}/price|status` · `POST …/availability/{item|option}/{id}` (pausar/reativar pela listagem) · `POST …/batch/{price|status}` · `POST …/error-scenarios/{nome}` · `POST …/interruptions` · `DELETE …/interruptions/{id}` · `PUT …/opening-hours` (prefixo `/api/ifood/official/homologation/merchants/{merchantId}`).
 
 Diagnóstico de leitura: `GET /api/ifood/official/merchants/{id}/catalog/diagnostics`.
 
-Arquivos principais: `backend/ifood_api/{homologation,catalog_model,routes_write,audit,concurrency}.py` · `src/pages/IFoodHomologation{Panel,Forms}.jsx` · `src/utils/ifood-homologation.js` · `backend/ifood_api/availability_ops.py` · páginas: `src/pages/ifood/IFood{Workspace,Menu,Availability,Store,Integrations,Homologation}*.jsx` · `src/components/ifood/{AvailabilityActions,AvailabilityTable,MenuByCategory}.jsx` · `src/utils/ifood-{availability,views,nav,oplog}.js`.
+Arquivos principais: `backend/ifood_api/{homologation,catalog_model,routes_write,audit,concurrency,schedule_ops}.py` · `src/pages/IFoodHomologation{Panel,Forms}.jsx` · `src/utils/ifood-homologation.js` · `backend/ifood_api/availability_ops.py` · páginas: `src/pages/ifood/IFood{Workspace,Menu,Availability,Store,Integrations,Homologation}*.jsx` · `src/components/ifood/{AvailabilityActions,AvailabilityTable,MenuByCategory,ScheduleEditor}.jsx` · `src/utils/ifood-{availability,views,nav,oplog,schedule}.js`.

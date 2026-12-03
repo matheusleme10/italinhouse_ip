@@ -5,9 +5,16 @@ catálogo. Se dois administradores (ou dois cliques/abas) agirem no mesmo item a
 estado "antigo", enviariam PATCHs sobrepostos e a conferência de uma poderia ler o resultado da outra. Com a trava, a segunda
 operação espera a primeira terminar e então relê o item: se ele já está no estado pedido, nada é enviado (`unchanged`).
 
-Limite honesto: é uma trava POR PROCESSO. Em hospedagem serverless com várias instâncias ela não impede duas instâncias de
-escreverem ao mesmo tempo; nesse caso o iFood continua sendo a fonte da verdade (a leitura posterior mostra o estado final).
-Uma trava distribuída exigiria um armazenamento compartilhado e não faz parte desta etapa.
+LIMITE (leia antes de confiar nesta trava): ela vale SOMENTE dentro de UM processo Python. Na Vercel o backend roda em funções
+serverless: cada instância tem a própria memória, a plataforma pode atender duas requisições na mesma instância ou em instâncias
+diferentes, e instâncias são criadas e descartadas entre requisições. Portanto:
+  - mesma instância  -> as operações do mesmo item entram em fila (a segunda relê o item; se já está como pedido, `unchanged`);
+  - instâncias diferentes -> NÃO há exclusão mútua: os dois PATCH chegam ao iFood e vale o último gravado por ele. Cada PATCH é
+    mínimo (só os campos da operação) e cada operação confere o resultado por leitura posterior, então o portal nunca afirma
+    sucesso sem ler o iFood (`not_confirmed`/`altered`/`blocked`); o iFood continua sendo a fonte da verdade.
+É aceitável hoje porque a escrita é restrita a Preview, loja de teste, administrador e confirmação humana por operação. NÃO use
+esta trava como exclusão mútua para lógica futura (lotes, automações). Nenhuma infraestrutura adicional foi criada nesta etapa;
+uma trava distribuída (armazenamento compartilhado, mantendo a portabilidade para AWS) está descrita em HOMOLOGACAO_IFOOD.md §5-E.
 """
 from __future__ import annotations
 
