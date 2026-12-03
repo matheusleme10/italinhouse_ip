@@ -25,7 +25,7 @@ const snapshot = { merchantId: 'm', catalog: { catalogId: 'cat-1' }, warnings: [
   summary: { categories: 2, items: 4, unavailableItems: 3, pausedOptions: 1, itemsWithChannelDivergence: 1 } };
 
 test('contagem, filtros e busca (sem acento, por motivo)', () => {
-  assert.deepEqual(util.countByAvailability(items), { available: 1, manual_pause: 1, temporary: 1, restriction: 1 });
+  assert.deepEqual(util.countByAvailability(items), { available: 1, manual_pause: 1, temporary: 1, restriction: 1, unexplained: 0, unknown: 0 });
   assert.equal(util.filterItems(items).length, 3);                                           // padrão: só indisponíveis
   assert.deepEqual(util.filterItems(items, { kind: 'manual_pause' }).map((i) => i.id), ['i2']);
   assert.equal(util.filterItems(items, { kind: 'all' }).length, 4);
@@ -40,10 +40,65 @@ test('motivos agregados preservam o código original e marcam os não catalogado
   assert.ok(r.every((x) => x.count === 1));
 });
 
-test('origem dos motivos: oficial x deduzida', () => {
+test('origem dos motivos: oficial x estado (status) sem código de motivo', () => {
   assert.match(util.reasonsSourceLabel(snapshot), /lista oficial/);
-  const derived = { items: items.map((i) => ({ ...i, reasonsSource: 'derived' })) };
-  assert.match(util.reasonsSourceLabel(derived), /deduzidos/);
+  const statusOnly = { items: items.map((i) => ({ ...i, reasonsSource: 'status' })) };
+  assert.match(util.reasonsSourceLabel(statusOnly), /status UNAVAILABLE/);
+  assert.match(util.reasonsSourceLabel(statusOnly), /não é presumida pausa manual/);
+  assert.ok(!/lista oficial/.test(util.reasonsSourceLabel(statusOnly)));
+});
+
+// ---- Regressão: itens como o servidor os devolve para o caso reportado (UNAVAILABLE na raiz/DEFAULT, ausentes de unsellableItems)
+const status = (code) => ({ code, kind: 'unexplained', scope: 'item', label: 'Item com status UNAVAILABLE no canal; o iFood não informou o motivo', known: true, source: 'status' });
+const real = (id, name, availability, extra = {}) => ({ id, productId: `p-${id}`, name, categoryName: 'Pratos', price: 30, optionGroups: [], reasons: [], reasonsSource: 'none',
+  status: 'AVAILABLE', rootStatus: 'AVAILABLE', statusContext: 'DEFAULT', statusSource: 'modifier', availability, available: availability === 'available', ...extra });
+const unexplained = { availability: 'unexplained', status: 'UNAVAILABLE', rootStatus: 'UNAVAILABLE', reasons: [status('ITEM_STATUS_UNAVAILABLE')], reasonsSource: 'status' };
+const reported = [
+  real('parmegiana', 'Parmegiana de Frango', 'unexplained', unexplained),
+  real('espaguete', 'Espaguete à Bolonhesa', 'unexplained', unexplained),
+  real('hamburguer', 'Hambúrguer Clássico', 'unexplained', unexplained),
+  real('sanduiche', 'Sanduíche', 'available'),
+  real('reativada-so-na-raiz', 'Raiz reativada', 'unexplained', { ...unexplained, rootStatus: 'AVAILABLE', rootDiffersFromContext: true }),
+  real('sem-status', 'Sem status', 'unknown', { status: null, rootStatus: null }),
+];
+
+test('contagens, filtros e listagem usam a mesma regra (nenhum item indisponível aparece como disponível)', () => {
+  const counts = util.countByAvailability(reported);
+  assert.deepEqual(counts, { available: 1, manual_pause: 0, temporary: 0, restriction: 0, unexplained: 4, unknown: 1 });
+  assert.equal(Object.values(counts).reduce((a, b) => a + b, 0), reported.length);
+  const bad = util.filterItems(reported, { kind: 'unavailable' });
+  const good = util.filterItems(reported, { kind: 'available' });
+  assert.equal(bad.length + good.length, reported.length);                                    // um é o complemento exato do outro
+  assert.deepEqual(good.map((i) => i.id), ['sanduiche']);
+  assert.ok(good.every(util.isAvailable) && bad.every((i) => !util.isAvailable(i)));
+  assert.equal(bad.length, counts.unexplained + counts.unknown + counts.manual_pause + counts.temporary + counts.restriction);
+  assert.deepEqual(util.filterItems(reported, { kind: 'unexplained' }).map((i) => i.id).sort(), ['espaguete', 'hamburguer', 'parmegiana', 'reativada-so-na-raiz']);
+  assert.deepEqual(util.filterItems(reported, { kind: 'unknown' }).map((i) => i.id), ['sem-status']);
+  assert.deepEqual(util.filterItems(reported, { kind: 'manual_pause' }), []);                 // não se presume pausa manual
+});
+
+test('indisponibilidade sem motivo não é rotulada como pausa manual; sem status é "não verificado"', () => {
+  assert.equal(util.AVAILABILITY.unexplained.label, 'Indisponível (motivo não informado)');
+  assert.notEqual(util.AVAILABILITY.unexplained.label, util.AVAILABILITY.manual_pause.label);
+  assert.equal(util.AVAILABILITY.unknown.label, 'Não verificado');
+  assert.deepEqual(util.AVAILABILITY_ORDER.slice().sort(), Object.keys(util.AVAILABILITY).sort());
+  const reasons = util.summarizeReasons(reported);
+  assert.equal(reasons.length, 1);
+  assert.deepEqual([reasons[0].code, reasons[0].source, reasons[0].count], ['ITEM_STATUS_UNAVAILABLE', 'status', 4]);
+});
+
+test('status geral x status do canal, com a origem do valor', () => {
+  assert.equal(util.statusLine(reported[4]), 'Status geral AVAILABLE · DEFAULT UNAVAILABLE (modificador do canal)');
+  assert.equal(util.statusLine({ rootStatus: 'UNAVAILABLE', status: 'UNAVAILABLE', statusContext: 'DEFAULT', statusSource: 'inherited' }), 'Status geral UNAVAILABLE · DEFAULT UNAVAILABLE (herdado da raiz)');
+  assert.equal(util.statusLine(reported[5]), 'Status geral — · DEFAULT — (modificador do canal)');
+});
+
+test('adicionais seguem a mesma regra: indisponível, bloqueado pelo grupo ou não verificado (nunca "disponível" por omissão)', () => {
+  assert.deepEqual(util.optionState({ available: true }), { label: 'Disponível', tone: 'ok' });
+  assert.deepEqual(util.optionState({ available: false, blockedBy: 'option' }), { label: 'Indisponível', tone: 'unexplained' });
+  assert.deepEqual(util.optionState({ available: false, blockedBy: 'group' }), { label: 'Indisponível (grupo)', tone: 'unexplained' });
+  assert.deepEqual(util.optionState({ available: null }), { label: 'Não verificado', tone: 'unknown' });
+  assert.deepEqual(util.optionState({}), { label: 'Não verificado', tone: 'unknown' });
 });
 
 test('formatação de preço e duração', () => {
@@ -113,4 +168,35 @@ test('componentes renderizam com dados reais simulados, sem botões de escrita n
   assert.ok(!/pausar|reativar/i.test(table) || /Pausa manual/.test(table));                 // nenhuma ação de escrita nas tabelas
   assert.ok(!/<button[^>]*>\s*(Pausar|Reativar)/i.test(all));
   assert.ok(!/accessToken|clientSecret|Bearer/i.test(all));
+});
+
+test('painel renderiza o caso reportado: indisponíveis visíveis, status geral x canal, adicionais e leitura recente', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ifo-av-'));
+  const out = join(dir, 'page.mjs');
+  await build({ entryPoints: [resolve('src/pages/IFoodOfficialPage.jsx')], bundle: true, format: 'esm', platform: 'node', outfile: out,
+    jsx: 'automatic', logLevel: 'silent', loader: { '.jsx': 'jsx' }, banner: { js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);" } });
+  const page = await import(pathToFileURL(out).href);
+  const { renderToStaticMarkup } = await import(pathToFileURL(resolve('node_modules/react-dom/server.js')).href);
+  const React = (await import(pathToFileURL(resolve('node_modules/react/index.js')).href)).default;
+  const h = (c, p) => renderToStaticMarkup(React.createElement(c, p));
+
+  const withAddons = reported.map((i) => (i.id === 'sanduiche' ? { ...i, optionGroups: [{ id: 'g1', name: 'Molhos', status: 'AVAILABLE', unavailableOptions: 1, unknownOptions: 1, options: [
+    { id: 'o1', name: 'Pesto', price: 2, status: 'UNAVAILABLE', available: false, blockedBy: 'option' },
+    { id: 'o2', name: 'Barbecue', price: 2, status: null, available: null }] }] } : i));
+  const snap = { merchantId: 'm', catalog: { catalogId: 'cat-1', statusContext: 'DEFAULT' }, warnings: [], cached: false, fetchedAt: '2026-12-03T15:00:00+00:00', items: withAddons,
+    summary: { categories: 4, items: 6, unavailableItems: 5, unknownItems: 1, unavailableOptions: 1, unknownOptions: 1, itemsWithRootContextDivergence: 1, itemsWithChannelDivergence: 0 } };
+
+  const summary = h(page.ReasonsSummary, { snapshot: snap });
+  assert.match(summary, /Indisponível \(motivo não informado\)/); assert.match(summary, /Não verificado/);
+  assert.match(summary, /Status avaliado no canal DEFAULT/); assert.match(summary, /Leitura do iFood em/);
+  assert.match(summary, /status geral diferente do status do canal/); assert.match(summary, /ITEM_STATUS_UNAVAILABLE/);
+  assert.match(summary, /sem código de motivo/); assert.match(summary, /1 complemento\(s\) indisponível/); assert.match(summary, /1 complemento\(s\) sem status/);
+  assert.ok(!/<strong>[1-9]\d*<\/strong><span>Pausa manual/.test(summary));                      // nenhuma "pausa manual" presumida
+
+  const table = h(page.ItemsTable, { items: util.filterItems(withAddons, { kind: 'all' }) });
+  assert.match(table, /Parmegiana de Frango/); assert.match(table, /Status geral AVAILABLE · DEFAULT UNAVAILABLE \(modificador do canal\)/);
+  assert.match(table, /Status geral difere do status do canal/); assert.match(table, /sem status nem restrição na leitura/);
+  assert.match(table, /Indisponível<\/span>/); assert.match(table, /Não verificado<\/span>/); assert.match(table, /há indisponíveis/); assert.match(table, /há não verificados/);
+  const visible = h(page.ItemsTable, { items: util.filterItems(withAddons) });                    // filtro padrão: tudo que não está disponível
+  assert.ok(!visible.includes('Sanduíche') && visible.includes('Parmegiana de Frango') && visible.includes('Sem status'));
 });

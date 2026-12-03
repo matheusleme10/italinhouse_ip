@@ -15,6 +15,7 @@ ATENÇÃO (causa do "3 categorias e 0 itens"): no OpenAPI oficial do Catalog v2 
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from . import availability as av
@@ -57,12 +58,48 @@ def _num(value: Any) -> float | None:
         return None
 
 
-def _code_of(entry: Any) -> str:
-    if isinstance(entry, str):
-        return entry
-    if isinstance(entry, dict):
-        return str(entry.get("code") or entry.get("restriction") or entry.get("type") or entry.get("reason") or "")
-    return ""
+def _options_of(group: dict) -> list[dict]:
+    raw = group.get("options")
+    return [o for o in ([raw] if isinstance(raw, dict) else _list_of(group, "options")) if isinstance(o, dict)]   # o OpenAPI descreve `options` sem `type: array`
+
+
+def needs_status_confirmation(categories: list[dict]) -> bool:
+    """A listagem embutida precisa ser confirmada pela listagem por categoria (que traz `status` e `contextModifiers` do item,
+    como o `/flat`) quando NENHUM item traz `contextModifiers` (não dá para ver o status por canal) ou algum item vem sem `status`."""
+    items = [i for c in categories for i in _list_of(c, "items") if isinstance(i, dict)]
+    return bool(items) and (any(not i.get("status") for i in items) or not any("contextModifiers" in i for i in items))
+
+
+def merge_bundle_status(category: dict, bundle: dict) -> int:
+    """Completa, nos itens/grupos/complementos da categoria, SÓ os campos de status que a listagem embutida não trouxe, com os
+    de `GET /categories/{id}/items`. Nunca sobrescreve o que veio embutido. Devolve quantos itens foram completados."""
+    raw_items = {str(i.get("id")): i for i in _list_of(bundle, "items") if isinstance(i, dict) and i.get("id")}
+    raw_groups = {str(g.get("id")): g for g in _list_of(bundle, "optionGroups") if isinstance(g, dict) and g.get("id")}
+    raw_options = {str(o.get("id")): o for o in _list_of(bundle, "options") if isinstance(o, dict) and o.get("id")}
+
+    def fill(target: dict, raw: dict | None) -> bool:
+        changed = False
+        if raw is None:
+            return changed
+        if not target.get("status") and raw.get("status"):
+            target["status"], changed = raw["status"], True
+        if "contextModifiers" not in target and "contextModifiers" in raw:
+            target["contextModifiers"], changed = raw["contextModifiers"], True
+        return changed
+
+    merged = 0
+    for item in _list_of(category, "items"):
+        if not isinstance(item, dict):
+            continue
+        if fill(item, raw_items.get(str(item.get("id") or item.get("itemId") or ""))):
+            item["statusFrom"] = "category_items"
+            merged += 1
+        for group in _list_of(item, "optionGroups"):
+            if isinstance(group, dict):
+                fill(group, raw_groups.get(str(group.get("id"))))
+                for option in _options_of(group):
+                    fill(option, raw_options.get(str(option.get("id"))))
+    return merged
 
 
 def bundle_to_items(bundle: Any) -> list[dict]:
@@ -113,6 +150,20 @@ class IFoodReader:
         self.api = api
         self._clock = clock
         self._cache: dict[tuple, tuple[float, dict]] = {}
+        self._epoch = 0                                 # sobe a cada invalidação: leitura iniciada antes de uma escrita não entra no cache
+
+    def invalidate(self, merchant_id: str | None = None) -> int:
+        """Descarta os snapshots em cache (da loja, ou todos). Chamado após QUALQUER escrita no iFood, com ou sem sucesso:
+        o estado remoto pode ter mudado e o painel não pode continuar mostrando a leitura anterior."""
+        try:
+            mid = self.api.merchant_id(merchant_id) if merchant_id else None
+        except IFoodError:
+            mid = None
+        keys = [k for k in self._cache if mid is None or k[0] == mid]
+        for key in keys:
+            self._cache.pop(key, None)
+        self._epoch += 1
+        return len(keys)
 
     # ------------------------------------------------------------------ guardas
     def ensure_allowed(self, merchant_id: str) -> str:
@@ -185,7 +236,8 @@ class IFoodReader:
                 return c
         return catalogs[0]
 
-    async def _unsellable(self, mid: str, catalog_id: str, warnings: list[str]) -> dict[str, list[dict]] | None:
+    async def _unsellable(self, mid: str, catalog_id: str, warnings: list[str]) -> av.UnsellableIndex | None:
+        """Restrições oficiais (só evidência POSITIVA de que algo não é vendável). `None` = a lista não pôde ser lida."""
         try:
             payload = await self.api.get(
                 f"/catalog/v2.0/merchants/{self.api.seg(mid)}/catalogs/{self.api.seg(catalog_id)}/unsellableItems",
@@ -193,21 +245,30 @@ class IFoodReader:
         except IFoodError as error:
             if error.kind in ("auth", "config", "rate_limited"):
                 raise
-            warnings.append(f"unsellableItems indisponível ({error.kind}); motivos deduzidos dos status")
+            warnings.append(f"unsellableItems indisponível ({error.kind}); a classificação usa somente os status informados pelo iFood")
             return None
-        result: dict[str, list[dict]] = {}
-        for category in _list_of(payload, "categories"):
-            if not isinstance(category, dict):
+        return av.UnsellableIndex(payload)
+
+    async def _confirm_status(self, mid: str, categories: list[dict], warnings: list[str]) -> tuple[int, int]:
+        """Completa o status por canal via `GET /categories/{id}/items` quando a listagem embutida não o traz.
+        Devolve (itens completados, categorias que responderam)."""
+        merged = answered = 0
+        for category in [c for c in categories if c.get("id") and _list_of(c, "items")][:MAX_CATEGORY_FALLBACK]:
+            try:
+                bundle = await self.api.get(f"/catalog/v2.0/merchants/{self.api.seg(mid)}/categories/{self.api.seg(category['id'])}/items",
+                                            label="/catalog/v2.0/merchants/{merchantId}/categories/{categoryId}/items", allow_404=True)
+            except IFoodError as error:
+                if error.kind in ("auth", "config", "rate_limited"):
+                    raise
+                warnings.append(f"confirmação de status por categoria indisponível ({error.kind})")
                 continue
-            for item in _list_of(category, "unsellableItems"):
-                if not isinstance(item, dict):
-                    continue
-                item_id = str(item.get("id") or item.get("itemId") or "")
-                codes = [_code_of(r) for r in _list_of(item, "restrictions")]
-                codes += [_code_of(r) for r in _list_of(category, "restrictions")]   # restrições herdadas da categoria
-                if item_id:
-                    result[item_id] = [av.describe_code(c) for c in dict.fromkeys(c for c in codes if c)]
-        return result
+            if isinstance(bundle, dict):
+                answered += 1
+                merged += merge_bundle_status(category, bundle)
+        if not answered:
+            warnings.append("O iFood não trouxe o status por canal (ex.: DEFAULT) na listagem e a confirmação por categoria não respondeu: "
+                            "o status por canal pode não estar refletido. Confira o item com a consulta individual (/items/{id}/flat).")
+        return merged, answered
 
     async def _product_names(self, mid: str, warnings: list[str]) -> dict[str, str]:
         try:
@@ -343,6 +404,7 @@ class IFoodReader:
         if cached and not refresh and ttl > 0 and self._clock() - cached[0] < ttl:
             return {**cached[1], "cached": True}
 
+        epoch = self._epoch
         warnings: list[str] = []
         catalogs = await self.list_catalogs(mid)
         catalog = self._pick_catalog(catalogs, catalog_id)
@@ -357,18 +419,43 @@ class IFoodReader:
         if categories and not any(_list_of(c, "items") for c in categories):
             # Nenhum item veio embutido: confirma categoria a categoria antes de concluir que o catálogo está vazio.
             items_source, fallback_failed = await self._fill_items_per_category(mid, categories, warnings)
+        confirmed = answered = 0
+        if items_source == "embedded" and needs_status_confirmation(categories):
+            # A listagem embutida não mostra o status por canal (ou itens vieram sem status): usa a listagem por categoria,
+            # que traz `status` e `contextModifiers` como o /flat. Evita classificar como disponível o que não foi visto.
+            confirmed, answered = await self._confirm_status(mid, categories, warnings)
         unsellable = await self._unsellable(mid, cid, warnings)
         needs_names = any(not self._embedded_name(i) for c in categories for i in _list_of(c, "items") if isinstance(i, dict))
         names = await self._product_names(mid, warnings) if needs_names else {}
 
         snapshot = self._normalize(mid, catalog, categories, unsellable, names)
         snapshot["diagnosis"] = self._diagnosis(len(categories), snapshot["summary"]["items"], items_source, fallback_failed)
+        snapshot["reconciliation"] = self._reconcile(snapshot, unsellable, confirmed, answered, warnings)
         snapshot["warnings"] = warnings
         snapshot["cached"] = False
+        snapshot["fetchedAt"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         emit("ifood_catalog_snapshot", categories=len(categories), items=snapshot["summary"]["items"],
              unavailable=snapshot["summary"]["unavailableItems"], warnings=len(warnings))
-        self._cache[key] = (self._clock(), snapshot)
+        if epoch == self._epoch:                         # uma escrita durante a leitura invalida este resultado: não o guarda em cache
+            self._cache[key] = (self._clock(), snapshot)
         return snapshot
+
+    @staticmethod
+    def _reconcile(snapshot: dict, unsellable: av.UnsellableIndex | None, confirmed: int, answered: int, warnings: list[str]) -> dict:
+        """Confere se os IDs de `unsellableItems` casam com a listagem e se todo item tem status. Desencontros viram aviso."""
+        info = unsellable.reconciliation() if unsellable is not None else {
+            "unsellableEntries": 0, "matchedEntries": 0, "matchedByProduct": 0, "unmatchedEntries": [], "unmatchedCategories": []}
+        no_status = [i["id"] for i in snapshot["items"] if not i["status"]]
+        info.update(unsellableRead=unsellable is not None, itemsWithoutStatus=len(no_status),
+                    statusConfirmedPerCategory=confirmed, categoriesConfirmed=answered)
+        if info["unmatchedEntries"]:
+            warnings.append(f"{len(info['unmatchedEntries'])} entrada(s) de unsellableItems não correspondem a nenhum item listado "
+                            "(IDs divergentes entre as consultas do iFood); confira os IDs antes de confiar nessa lista.")
+        if info["unmatchedCategories"]:
+            warnings.append(f"{len(info['unmatchedCategories'])} categoria(s) de unsellableItems não correspondem a nenhuma categoria listada.")
+        if no_status:
+            warnings.append(f"{len(no_status)} item(ns) sem status na leitura do iFood: classificados como não verificados, nunca como disponíveis.")
+        return info
 
     @staticmethod
     def _embedded_name(item: dict) -> str | None:
@@ -376,66 +463,69 @@ class IFoodReader:
         return (item.get("name") or (item.get("product") or {}).get("name")
                 or (products[0].get("name") if products and isinstance(products[0], dict) else None) or item.get("itemName"))
 
-    def _normalize(self, mid: str, catalog: dict, categories: list[dict], unsellable: dict[str, list[dict]] | None,
+    def _normalize(self, mid: str, catalog: dict, categories: list[dict], unsellable: av.UnsellableIndex | None,
                    names: dict[str, str]) -> dict:
+        """Uma só regra (`av.classify_item` / `av.classify_option`) decide a disponibilidade de cada item e adicional; os
+        indicadores abaixo apenas contam o `availability` já decidido. Ausência em `unsellableItems` NÃO torna ninguém disponível."""
+        contexts = av.catalog_contexts(catalog)
+        primary = av.primary_context(contexts)
         items_out: list[dict] = []
         for category in categories:
             for item in _list_of(category, "items"):
                 if not isinstance(item, dict):
                     continue
                 item_id = str(item.get("id") or item.get("itemId") or "")
-                status = av.effective_status(item)
-                if unsellable is not None:
-                    reasons, source = (unsellable.get(item_id, []), "ifood")
-                else:
-                    reasons, source = (av.derive_reasons(category, item), "derived")
+                verdict = av.classify_item(item, category, contexts=contexts, unsellable=unsellable)
                 groups = []
                 for group in _list_of(item, "optionGroups"):
                     if not isinstance(group, dict):
                         continue
                     options = []
-                    raw_options = group.get("options")
-                    for opt in ([raw_options] if isinstance(raw_options, dict) else _list_of(group, "options")):   # o OpenAPI descreve `options` sem `type: array`
-                        if isinstance(opt, dict):
-                            o_status = av.effective_status(opt)
-                            options.append({"id": opt.get("id"), "productId": opt.get("productId"),
-                                            "name": opt.get("name") or names.get(str(opt.get("productId"))),
-                                            "status": o_status, "available": av.is_available(o_status) if o_status else None,
-                                            "price": _price(opt)})
+                    for opt in _options_of(group):
+                        info = av.classify_option(opt, group, contexts=contexts)
+                        options.append({"id": opt.get("id"), "productId": opt.get("productId"),
+                                        "name": opt.get("name") or names.get(str(opt.get("productId"))),
+                                        **{k: info[k] for k in ("status", "rootStatus", "statusSource", "groupStatus", "blockedBy",
+                                                                "availability", "available", "contexts")},
+                                        "price": _price(opt, primary)})
+                    group_status = av.effective_status(group, primary)
+                    unavailable_options = sum(1 for o in options if o["available"] is False)
                     groups.append({"id": group.get("id"), "name": group.get("name"), "status": group.get("status"),
-                                   "min": group.get("min"), "max": group.get("max"),
-                                   "options": options, "pausedOptions": sum(1 for o in options if o["available"] is False)})
+                                   "available": av.is_available(group_status) if group_status else None,
+                                   "min": group.get("min"), "max": group.get("max"), "options": options,
+                                   "pausedOptions": unavailable_options, "unavailableOptions": unavailable_options,
+                                   "unknownOptions": sum(1 for o in options if o["available"] is None)})
                 product_id = item.get("productId") or ((item.get("products") or [{}])[0] or {}).get("id")
-                kind = av.primary_kind(reasons)
-                contexts = av.context_statuses(item)
                 items_out.append({
                     "id": item_id or None, "productId": product_id, "externalCode": item.get("externalCode"),
                     "name": self._embedded_name(item) or names.get(str(product_id)) or None,
                     "description": item.get("description"),
                     "categoryId": category.get("id"), "categoryName": category.get("name") or "Sem categoria",
-                    "status": status, "available": (av.is_available(status) and not reasons) if status else (not reasons),
-                    "price": _price(item), "contexts": contexts,
-                    "partialContexts": len(set(contexts.values())) > 1,
-                    "availability": kind, "reasons": reasons, "reasonsSource": source, "optionGroups": groups,
+                    "categoryStatus": category.get("status"), "statusFrom": item.get("statusFrom") or "listing",
+                    "price": _price(item, primary), **verdict, "optionGroups": groups,
                 })
-        by_kind = {k: 0 for k in (av.AVAILABLE, *av.PRECEDENCE)}
+        by_kind = {k: 0 for k in av.KINDS}
         for i in items_out:
             by_kind[i["availability"]] += 1
-        unavailable = [i for i in items_out if i["availability"] != av.AVAILABLE]
+        unavailable = [i for i in items_out if i["availability"] != av.AVAILABLE]     # indisponíveis confirmados + não verificados
+        options_all = [o for i in items_out for g in i["optionGroups"] for o in g["options"]]
         per_category: dict[Any, int] = {}
         for i in items_out:
             per_category[i["categoryId"]] = per_category.get(i["categoryId"], 0) + 1
         return {
             "merchantId": mid,
             "catalog": {"catalogId": catalog.get("catalogId"), "context": catalog.get("context") or catalog.get("catalogContext"),
-                        "status": catalog.get("status")},
+                        "status": catalog.get("status"), "statusContext": primary},
             # Todas as categorias (inclusive as vazias): a tela de homologação precisa delas para criar itens e atualizar categorias.
             "categories": [{"id": c.get("id"), "name": c.get("name") or "Sem nome", "status": c.get("status"), "index": c.get("index"),
                             "externalCode": c.get("externalCode"), "items": per_category.get(c.get("id"), 0)} for c in categories],
             "summary": {"categories": len(categories), "items": len(items_out), "unavailableItems": len(unavailable),
-                        "byAvailability": by_kind,
-                        "pausedOptions": sum(g["pausedOptions"] for i in items_out for g in i["optionGroups"]),
-                        "itemsWithChannelDivergence": sum(1 for i in items_out if i["partialContexts"])},
+                        "unknownItems": by_kind[av.UNKNOWN], "byAvailability": by_kind,
+                        "pausedOptions": sum(1 for o in options_all if o["available"] is False),      # nome antigo de `unavailableOptions`
+                        "unavailableOptions": sum(1 for o in options_all if o["available"] is False),
+                        "unknownOptions": sum(1 for o in options_all if o["available"] is None),
+                        "itemsWithChannelDivergence": sum(1 for i in items_out if i["partialContexts"]),
+                        "itemsWithRootContextDivergence": sum(1 for i in items_out if i["rootDiffersFromContext"])},
             "items": items_out,
         }
 
@@ -446,7 +536,8 @@ def snapshot_rows(snapshot: dict, merchant_name: str) -> list[dict]:
     for i in snapshot["items"]:
         rows.append({"lojasSimpleName": merchant_name, "categoriesName": i["categoryName"],
                      "rowsName": i["name"] or f"(produto {i['productId']})",
-                     "status": "Ativo" if i["availability"] == av.AVAILABLE else "Pausado",
+                     "status": ("Ativo" if i["availability"] == av.AVAILABLE
+                                else "Indeterminado" if i["availability"] == av.UNKNOWN else "Pausado"),
                      "priceValue": "" if i["price"] is None else f"{i['price']:.2f}".replace(".", ","),
                      "motivo": i["availability"], "codigos": ";".join(r["code"] for r in i["reasons"])})
     return rows

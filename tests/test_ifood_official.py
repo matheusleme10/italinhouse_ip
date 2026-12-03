@@ -390,17 +390,22 @@ def test_catalog_snapshot_separates_manual_temporary_and_restrictions():
         assert by_id["i-channel"]["name"] == "Com nome embutido"
         s = snap["summary"]
         assert s["items"] == 6 and s["unavailableItems"] == 4 and s["pausedOptions"] == 1 and s["itemsWithChannelDivergence"] == 1
-        assert s["byAvailability"] == {"available": 2, "manual_pause": 2, "temporary": 1, "restriction": 1}
+        assert s["byAvailability"] == {"available": 2, "manual_pause": 2, "temporary": 1, "restriction": 1, "unexplained": 0, "unknown": 0}
     run(scenario())
 
 
-def test_snapshot_falls_back_to_derived_reasons_when_unsellable_endpoint_missing():
+def test_snapshot_without_unsellable_list_uses_status_but_never_presumes_manual_pause():
+    """Sem `unsellableItems` só há o `status`: indisponibilidade CONFIRMADA, mas com motivo desconhecido (não é "pausa manual")."""
     async def scenario():
         rt, _, _ = make(catalog_handler(unsellable="404"))
         snap = await rt.reader.catalog_snapshot(M1)
         by_id = {i["id"]: i for i in snap["items"]}
-        assert by_id["i-pause"]["availability"] == av.MANUAL and by_id["i-pause"]["reasonsSource"] == "derived"
-        assert by_id["i-cat"]["availability"] == av.MANUAL
+        assert by_id["i-pause"]["availability"] == av.UNEXPLAINED and by_id["i-pause"]["reasonsSource"] == "status"
+        assert [r["code"] for r in by_id["i-pause"]["reasons"]] == ["ITEM_STATUS_UNAVAILABLE"]
+        assert by_id["i-cat"]["availability"] == av.UNEXPLAINED                       # categoria UNAVAILABLE, item AVAILABLE
+        assert [r["code"] for r in by_id["i-cat"]["reasons"]] == ["CATEGORY_STATUS_UNAVAILABLE"]
+        assert by_id["i-ok"]["availability"] == av.AVAILABLE and by_id["i-noprice"]["availability"] == av.AVAILABLE
+        assert not any(i["availability"] == av.MANUAL for i in snap["items"])
         assert any("unsellableItems" in w for w in snap["warnings"])
     run(scenario())
 

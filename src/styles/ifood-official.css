@@ -5,6 +5,7 @@
 .ifo-dot-ok i{background:#12b76a;box-shadow:0 0 0 3px #d1fae5}.ifo-dot-bad i{background:#f04438;box-shadow:0 0 0 3px #fee4e2}
 .ifo-badge{display:inline-flex;padding:4px 9px;border-radius:999px;font-size:10px;font-weight:850;white-space:nowrap}
 .ifo-ok{color:#047857;background:#d1fae5}.ifo-manual{color:#be123c;background:#ffe4e6}.ifo-temporary{color:#92400e;background:#fef3c7}.ifo-restriction{color:#4338ca;background:#e0e7ff}
+.ifo-unexplained{color:#9a3412;background:#ffedd5}.ifo-unknown{color:#475467;background:#eaecf0}
 .ifo-counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
 .ifo-count{display:grid;gap:3px;padding:12px 14px;border-radius:14px}.ifo-count strong{font-size:24px}.ifo-count span{font-size:11px;font-weight:800}
 .ifo-muted{margin:0;color:#667085;font-size:12px;line-height:1.5}
@@ -23,6 +24,7 @@
 [data-theme="dark"] .ifo-page code{background:var(--ih-surface-2,#1f2937);color:var(--ih-text,#f3f4f6)}
 [data-theme="dark"] .ifo-ok{color:#6ee7b7;background:rgba(16,185,129,.16)}[data-theme="dark"] .ifo-manual{color:#fda4af;background:rgba(244,63,94,.16)}
 [data-theme="dark"] .ifo-temporary{color:#fcd34d;background:rgba(245,158,11,.16)}[data-theme="dark"] .ifo-restriction{color:#a5b4fc;background:rgba(99,102,241,.18)}
+[data-theme="dark"] .ifo-unexplained{color:#fdba74;background:rgba(249,115,22,.16)}[data-theme="dark"] .ifo-unknown{color:#d0d5dd;background:rgba(152,162,179,.18)}
 @media(max-width:700px){.ifo-items{min-width:760px}}
 
 /* ---- Homologação do Catalog (formulários, resultados e diálogo de confirmação) ---- */

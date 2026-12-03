@@ -125,11 +125,13 @@ class Homologation:
         try:
             result = await self.api.execute(method, path, label=label, params=params, json_body=body, raw_body=raw_body, write=True)
         except IFoodError as error:
+            self.reader.invalidate(mid)                     # a escrita pode ter sido aplicada mesmo com erro/timeout: não reutiliza a leitura anterior
             record.update(outcome="error", durationMs=int((self._clock() - started) * 1000), errorKind=error.kind,
                           upstreamStatus=error.upstream_status, upstreamCode=error.upstream_code, message=error.message)
             record["auditPersisted"] = await self.audit.finish(record)
             error.extra = {**(error.extra or {}), "operation": record}
             raise
+        self.reader.invalidate(mid)                         # o catálogo mudou: o próximo snapshot sempre vai ao iFood
         record.update(outcome="ok", durationMs=int((self._clock() - started) * 1000), upstreamStatus=result.status,
                       response=model_trim(result.payload))
         record["auditPersisted"] = await self.audit.finish(record)

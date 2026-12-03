@@ -80,13 +80,18 @@ export function describeError(result, fallback = 'Não foi possível consultar a
 }
 
 export const AVAILABILITY = {
-  available: { label: 'Disponível', tone: 'ok', hint: 'Item vendável.' },
-  manual_pause: { label: 'Pausa manual', tone: 'manual', hint: 'Alguém pausou o item, a categoria, o grupo ou o complemento. Reativável.' },
+  available: { label: 'Disponível', tone: 'ok', hint: 'Status AVAILABLE no canal avaliado, sem restrição do iFood.' },
+  manual_pause: { label: 'Pausa manual', tone: 'manual', hint: 'O iFood devolveu um código de pausa (item, categoria, grupo ou complemento). Reativável.' },
   temporary: { label: 'Indisponibilidade temporária', tone: 'temporary', hint: 'Falta de estoque ou interrupção da loja: volta quando a condição passa.' },
   restriction: { label: 'Outras restrições', tone: 'restriction', hint: 'Problema de cadastro ou regra (violação, preço ausente, grupo sem opção…).' },
+  unexplained: { label: 'Indisponível (motivo não informado)', tone: 'unexplained', hint: 'O iFood confirma UNAVAILABLE no canal, mas não informou o motivo. Não é possível afirmar que seja pausa manual.' },
+  unknown: { label: 'Não verificado', tone: 'unknown', hint: 'A leitura não trouxe status nem restrição para este item: não dá para afirmar que está disponível.' },
 };
 
-export const AVAILABILITY_ORDER = ['manual_pause', 'temporary', 'restriction', 'available'];
+export const AVAILABILITY_ORDER = ['manual_pause', 'temporary', 'restriction', 'unexplained', 'unknown', 'available'];
+
+// UMA regra: o `availability` decidido no servidor. Contagens, filtros e listagem usam só este predicado.
+export const isAvailable = (item) => item?.availability === 'available';
 export const SCOPE_LABEL = { item: 'Item', category: 'Categoria', option_group: 'Grupo de complementos', option: 'Complemento', store: 'Loja' };
 
 export function formatPrice(value) {
@@ -106,7 +111,8 @@ export function summarizeReasons(items = []) {
   const map = new Map();
   for (const item of items) {
     for (const reason of item.reasons || []) {
-      const entry = map.get(reason.code) || { code: reason.code, label: reason.label, kind: reason.kind, scope: reason.scope, known: reason.known !== false, count: 0 };
+      const entry = map.get(reason.code) || { code: reason.code, label: reason.label, kind: reason.kind, scope: reason.scope, known: reason.known !== false,
+        source: reason.source || 'ifood', count: 0 };
       entry.count += 1;
       map.set(reason.code, entry);
     }
@@ -115,17 +121,18 @@ export function summarizeReasons(items = []) {
 }
 
 export function countByAvailability(items = []) {
-  const counts = { available: 0, manual_pause: 0, temporary: 0, restriction: 0 };
+  const counts = { available: 0, manual_pause: 0, temporary: 0, restriction: 0, unexplained: 0, unknown: 0 };
   for (const item of items) counts[item.availability] = (counts[item.availability] || 0) + 1;
   return counts;
 }
 
 const norm = (value) => String(value ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
+// `unavailable` = tudo que NÃO está disponível (indisponibilidade confirmada + não verificados): é o complemento exato de `available`.
 export function filterItems(items = [], { kind = 'unavailable', query = '' } = {}) {
   const q = norm(query).trim();
   return items.filter((item) => {
-    if (kind === 'unavailable' && item.availability === 'available') return false;
+    if (kind === 'unavailable' && isAvailable(item)) return false;
     if (kind !== 'all' && kind !== 'unavailable' && item.availability !== kind) return false;
     if (!q) return true;
     const haystack = [item.name, item.productId, item.categoryName, item.externalCode, ...(item.reasons || []).map((r) => `${r.code} ${r.label}`)];
@@ -134,8 +141,28 @@ export function filterItems(items = [], { kind = 'unavailable', query = '' } = {
 }
 
 export function reasonsSourceLabel(snapshot) {
-  const sources = new Set((snapshot?.items || []).filter((i) => i.availability !== 'available').map((i) => i.reasonsSource));
-  if (sources.has('derived')) return 'Motivos deduzidos dos status (a lista oficial de itens não vendáveis não foi retornada).';
-  if (sources.has('ifood')) return 'Motivos conforme a lista oficial de itens não vendáveis do iFood.';
-  return '';
+  const sources = new Set((snapshot?.items || []).filter((i) => !isAvailable(i)).map((i) => i.reasonsSource));
+  const parts = [];
+  if (sources.has('ifood')) parts.push('Motivos conforme a lista oficial de itens não vendáveis do iFood.');
+  if (sources.has('status') || sources.has('derived')) parts.push('Onde não há código de motivo, a indisponibilidade vem do status UNAVAILABLE informado pelo iFood (motivo não informado; não é presumida pausa manual).');
+  return parts.join(' ');
+}
+
+// Status geral (raiz) x status efetivo no canal avaliado, com a origem do valor. Ex.: "Status geral AVAILABLE · DEFAULT UNAVAILABLE (modificador do canal)".
+const SOURCE_TEXT = { modifier: 'modificador do canal', inherited: 'herdado da raiz', root: 'raiz' };
+export function statusLine(item) {
+  if (!item) return '';
+  const root = item.rootStatus || '—';
+  const ctx = item.statusContext || 'DEFAULT';
+  const effective = item.status || '—';
+  const source = SOURCE_TEXT[item.statusSource] || '';
+  return `Status geral ${root} · ${ctx} ${effective}${source ? ` (${source})` : ''}`;
+}
+
+// Complemento: mesmo critério (status efetivo no canal + status do grupo). `null` = sem status (não verificado), nunca "disponível".
+export function optionState(option) {
+  if (!option) return { label: '—', tone: 'unknown' };
+  if (option.available === true) return { label: 'Disponível', tone: 'ok' };
+  if (option.available === false) return { label: option.blockedBy === 'group' ? 'Indisponível (grupo)' : 'Indisponível', tone: 'unexplained' };
+  return { label: 'Não verificado', tone: 'unknown' };
 }

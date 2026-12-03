@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AVAILABILITY, AVAILABILITY_ORDER, DIAGNOSIS, SCOPE_LABEL, countByAvailability, describeError, filterItems, formatDuration,
-  formatPrice, ifoodApi, reasonsSourceLabel, summarizeReasons,
+  formatPrice, ifoodApi, optionState, reasonsSourceLabel, statusLine, summarizeReasons,
 } from '../utils/ifood-official.js';
 import { IFoodHomologationPanel } from './IFoodHomologationPanel.jsx';
 
 const MODE_LABEL = { read_only: 'somente leitura', homologation: 'homologação (escrita só na loja de teste)' };
 
 const KIND_FILTERS = [
-  ['unavailable', 'Todos os indisponíveis'], ['manual_pause', AVAILABILITY.manual_pause.label], ['temporary', AVAILABILITY.temporary.label],
-  ['restriction', AVAILABILITY.restriction.label], ['available', 'Disponíveis'], ['all', 'Todos'],
+  ['unavailable', 'Indisponíveis e não verificados'], ['manual_pause', AVAILABILITY.manual_pause.label], ['temporary', AVAILABILITY.temporary.label],
+  ['restriction', AVAILABILITY.restriction.label], ['unexplained', AVAILABILITY.unexplained.label], ['unknown', AVAILABILITY.unknown.label],
+  ['available', 'Disponíveis'], ['all', 'Todos'],
 ];
 
 export function KindBadge({ kind }) {
@@ -133,15 +134,20 @@ export function ReasonsSummary({ snapshot }) {
       <div className="ifo-counts">{AVAILABILITY_ORDER.map((kind) => (
         <div key={kind} className={`ifo-count ifo-${AVAILABILITY[kind].tone}`}><strong>{counts[kind] || 0}</strong><span>{AVAILABILITY[kind].label}</span></div>
       ))}</div>
+      <p className="ifo-muted">Status avaliado no canal {snapshot?.catalog?.statusContext || 'DEFAULT'} (contextos sem modificador herdam o status geral do item).
+        {snapshot?.fetchedAt ? ` Leitura do iFood em ${new Date(snapshot.fetchedAt).toLocaleTimeString('pt-BR')}${snapshot.cached ? ' (em cache de poucos segundos)' : ''}.` : ''}</p>
       {source && <p className="ifo-muted">{source}</p>}
+      {snapshot?.summary?.itemsWithRootContextDivergence > 0 && <p className="ifo-muted">{snapshot.summary.itemsWithRootContextDivergence} item(ns) com status geral diferente do status do canal (ex.: geral AVAILABLE, DEFAULT UNAVAILABLE): vale o status do canal.</p>}
       {snapshot?.summary?.itemsWithChannelDivergence > 0 && <p className="ifo-muted">{snapshot.summary.itemsWithChannelDivergence} item(ns) com status diferente entre canais (ex.: pausado só no WHITELABEL).</p>}
-      {snapshot?.summary?.pausedOptions > 0 && <p className="ifo-muted">{snapshot.summary.pausedOptions} complemento(s) pausado(s) dentro de itens.</p>}
+      {snapshot?.summary?.unavailableOptions > 0 && <p className="ifo-muted">{snapshot.summary.unavailableOptions} complemento(s) indisponível(is) dentro de itens.</p>}
+      {snapshot?.summary?.unknownOptions > 0 && <p className="ifo-muted">{snapshot.summary.unknownOptions} complemento(s) sem status na leitura (não verificados).</p>}
       {reasons.length > 0 && (
         <div className="access-table-wrap"><table className="access-table">
-          <caption className="ifo-caption">Motivos retornados pelo iFood</caption>
-          <thead><tr><th>Código (original)</th><th>Significado</th><th>Tipo</th><th>Nível</th><th>Itens</th></tr></thead>
+          <caption className="ifo-caption">Motivos e estados que explicam a indisponibilidade</caption>
+          <thead><tr><th>Código</th><th>Significado</th><th>Tipo</th><th>Nível</th><th>Itens</th></tr></thead>
           <tbody>{reasons.map((r) => (
-            <tr key={r.code}><td><code>{r.code}</code></td><td>{r.label}{!r.known && <small>código ainda não catalogado pelo portal</small>}</td>
+            <tr key={r.code}><td><code>{r.code}</code></td>
+              <td>{r.label}{!r.known && <small>código ainda não catalogado pelo portal</small>}{r.source === 'status' && <small>estado informado pelo iFood (status), sem código de motivo</small>}</td>
               <td><KindBadge kind={r.kind} /></td><td>{SCOPE_LABEL[r.scope] || r.scope}</td><td>{r.count}</td></tr>
           ))}</tbody>
         </table></div>
@@ -160,24 +166,29 @@ export function ItemsTable({ items }) {
           <td><strong>{item.name || `Produto ${item.productId || '—'}`}</strong>
             <small>{item.externalCode ? `Cód. ${item.externalCode} · ` : ''}{item.id || ''}</small>
             {item.optionGroups?.length > 0 && (
-              <details className="ifo-options"><summary>{item.optionGroups.length} grupo(s) de adicionais{item.optionGroups.some((g) => g.pausedOptions) ? ' — há pausados' : ''}</summary>
+              <details className="ifo-options"><summary>{item.optionGroups.length} grupo(s) de adicionais{item.optionGroups.some((g) => g.unavailableOptions || g.pausedOptions) ? ' — há indisponíveis' : ''}{item.optionGroups.some((g) => g.unknownOptions) ? ' — há não verificados' : ''}</summary>
                 {item.optionGroups.map((group) => (
                   <div key={group.id || group.name}><b>{group.name || 'Grupo'}</b> <small>{group.status || ''}</small>
-                    <ul>{group.options.map((option) => (
-                      <li key={option.id || option.productId} className={option.available === false ? 'ifo-opt-paused' : ''}>
-                        {option.name || `Produto ${option.productId || '—'}`} · {formatPrice(option.price)} · {option.status || '—'}
-                      </li>
-                    ))}</ul>
+                    <ul>{group.options.map((option) => {
+                      const state = optionState(option);
+                      return (
+                        <li key={option.id || option.productId} className={option.available === false ? 'ifo-opt-paused' : ''}>
+                          {option.name || `Produto ${option.productId || '—'}`} · {formatPrice(option.price)} · {option.status || '—'} · <span className={`ifo-badge ifo-${state.tone}`}>{state.label}</span>
+                        </li>
+                      );
+                    })}</ul>
                   </div>
                 ))}
               </details>
             )}
           </td>
-          <td>{item.categoryName}</td><td>{formatPrice(item.price)}</td>
-          <td><KindBadge kind={item.availability} />{item.partialContexts && <small>Status diferente entre canais</small>}</td>
+          <td>{item.categoryName}{item.categoryStatus && item.categoryStatus !== 'AVAILABLE' ? <small>categoria {item.categoryStatus}</small> : null}</td><td>{formatPrice(item.price)}</td>
+          <td><KindBadge kind={item.availability} /><small>{statusLine(item)}</small>
+            {item.rootDiffersFromContext && <small>Status geral difere do status do canal</small>}
+            {item.partialContexts && <small>Status diferente entre canais</small>}</td>
           <td>{item.reasons?.length ? item.reasons.map((r) => (
-            <div key={r.code} className="ifo-reason"><code>{r.code}</code> <small>{r.label}{r.known === false ? ' (não catalogado)' : ''}</small></div>
-          )) : <small>—</small>}</td>
+            <div key={r.code} className="ifo-reason"><code>{r.code}</code> <small>{r.label}{r.known === false ? ' (não catalogado)' : ''}{r.source === 'status' ? ' · estado do iFood, sem código de motivo' : ''}</small></div>
+          )) : <small>{item.availability === 'unknown' ? 'sem status nem restrição na leitura' : '—'}</small>}</td>
         </tr>
       ))}</tbody>
     </table></div>

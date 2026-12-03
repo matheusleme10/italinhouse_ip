@@ -35,7 +35,8 @@ CATS_PATH = f"{BASE_CAT}/catalogs/{CATALOG}/categories"
 
 
 def categories(with_items: bool):
-    items = [{"id": ITEM, "productId": PRODUCT, "name": "Item de teste", "status": "AVAILABLE", "price": {"value": 20}}] if with_items else []
+    items = [{"id": ITEM, "productId": PRODUCT, "name": "Item de teste", "status": "AVAILABLE", "price": {"value": 20},
+              "contextModifiers": []}] if with_items else []
     base = [{"id": CATEGORY, "name": "Lanches", "status": "AVAILABLE", "index": 0, "template": "DEFAULT"},
             {"id": C2, "name": "Bebidas", "status": "AVAILABLE", "index": 1, "template": "DEFAULT"}]
     if with_items:

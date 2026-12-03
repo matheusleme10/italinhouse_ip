@@ -120,6 +120,41 @@ Vereditos (`verdict`): `confirmed_within_limit` · `confirmed_over_limit` · `no
 
 ---
 
+## 5-A. Painel "Disponibilidade do catálogo" — como cada item é classificado (v3)
+
+**Caso reportado (03/12/2026):** o painel mostrava 8 itens em 4 categorias, todos disponíveis, 0 pausas e 0 restrições, enquanto `GET items/{id}/flat` devolvia `UNAVAILABLE` na raiz **e** no `DEFAULT` para Parmegiana de Frango, Espaguete à Bolonhesa e Hambúrguer Clássico (Sanduíche `AVAILABLE`). Depois de reativar **só a raiz** da Parmegiana, o `/flat` mostrou raiz `AVAILABLE` com o modificador `DEFAULT` ainda `UNAVAILABLE`.
+
+**Causa raiz (reproduzida com o código antigo: `availability: "available"` para todos e `unavailableItems = 0`):**
+
+1. `_normalize` decidia o tipo (`availability`) **somente** pela lista `unsellableItems`. Item ausente dela virava "disponível" — "ausente" era tratado como "vendável". Já o booleano `available` usava o status; os dois campos se contradiziam (`availability: available` com `available: false`).
+2. O status efetivo do canal, o status da categoria e as restrições da **categoria** (itens não listados) eram ignorados; `HAS_VIOLATION`/`ITEM_HAS_VIOLATION` (códigos do OpenAPI) não eram catalogados.
+3. O canal avaliado era sempre `DEFAULT`, mesmo que o catálogo tivesse outros contextos; `partialContexts` só comparava modificadores entre si (raiz × canal não aparecia).
+4. Sem status na leitura, o item contava como disponível. Adicionais: o status do grupo não era considerado.
+5. Os IDs de `unsellableItems` só casavam por `id`; desencontros viravam "disponível" em silêncio.
+6. As escritas de homologação não invalidavam o cache do snapshot (30 s): "Recarregar" logo depois de pausar/reativar mostrava a leitura anterior.
+
+**Regra única (`backend/ifood_api/availability.py::classify_item`, usada por indicadores, filtros, listagem e exportação):**
+
+| `availability` | Quando | Evidência |
+|---|---|---|
+| `manual_pause` / `temporary` / `restriction` | o iFood devolveu código em `unsellableItems` (do item **ou da categoria**, mesmo sem itens listados) | código original preservado (`ITEM_PAUSED`, `ITEM_OUT_OF_STOCK`, `HAS_VIOLATION`…) |
+| `unexplained` | status efetivo do canal (ou da categoria) é `UNAVAILABLE`, **sem** código de motivo | `ITEM_STATUS_UNAVAILABLE` / `CATEGORY_STATUS_UNAVAILABLE` com `source: "status"` — indisponibilidade **confirmada**, motivo desconhecido; **não** se presume pausa manual (o status também muda por estoque zerado, etc.) |
+| `unknown` | nenhum status e nenhuma restrição | "Não verificado": nunca é exibido como disponível |
+| `available` | status efetivo `AVAILABLE`, categoria não pausada, nenhuma restrição do iFood | — |
+
+- **Ausência em `unsellableItems` não prova nada:** a lista só dá evidência positiva de que algo não é vendável.
+- **Status efetivo do canal:** modificador do canal quando existe e traz `status`; senão herda a raiz (mesma função `propagation.resolve` da conferência de homologação). Canal avaliado = `DEFAULT` quando o catálogo o tem, senão o primeiro contexto do catálogo. Cada item traz `rootStatus`, `status` (efetivo), `statusContext`, `statusSource` (`modifier|inherited`), `contextDetail`, `rootDiffersFromContext` (ex.: geral `AVAILABLE`, `DEFAULT` `UNAVAILABLE` → vale o canal) e `partialContexts` (status efetivos diferentes entre canais).
+- **IDs:** `unsellableItems` casa por id do item; sem acerto, por (categoria, `productId`). `unsellablePizzaItems` entra no mesmo índice. O que não casa aparece em `reconciliation` (`unmatchedEntries`, `unmatchedCategories`, `matchedByProduct`, `itemsWithoutStatus`) e como aviso na tela.
+- **Status por canal ausente na listagem embutida:** se nenhum item de `categories?includeItems=true` traz `contextModifiers` (ou algum item vem sem `status`), o portal completa só esses campos com `GET categories/{id}/items` (mesmo formato do `/flat`; no máximo 40 categorias, nunca sobrescreve o que veio embutido; `reconciliation.categoriesConfirmed`). Se a confirmação não responder, há aviso. Com `contextModifiers` presentes, **nenhuma** chamada extra é feita.
+- **Adicionais** (`classify_option`): mesmo status efetivo por canal + status do grupo. Campos: `available` (`true|false|null`), `availability` (`available|unexplained|unknown`), `blockedBy` (`option|group`). `null` = sem status (não verificado). O complemento não torna o item indisponível (isso é decisão do iFood: `OPTION_GROUP_WITHOUT_AVAILABLE_OPTIONS`). Resumo: `unavailableOptions` (`pausedOptions` mantido como alias), `unknownOptions`.
+- **Indicadores:** `summary.byAvailability` conta todos os tipos e fecha com `summary.items`; `unavailableItems` = tudo que não é `available` (inclui `unknown`; `unknownItems` informa quantos). O filtro "Indisponíveis e não verificados" é o complemento exato de "Disponíveis".
+- **Atualização dos dados:** qualquer escrita de homologação (com ou sem sucesso, pois pode ter sido aplicada) invalida o cache do snapshot daquela loja; uma leitura que começou antes da escrita não entra no cache. `snapshot.fetchedAt` mostra o horário da leitura do iFood.
+- **Fonte de dados do dashboard/PostgreSQL:** nada foi alterado; `snapshot_rows` (comparação) marca `Ativo` / `Pausado` / `Indeterminado`.
+
+Testes de regressão com os formatos reais: `tests/test_ifood_availability_rule.py` (21) e os casos de `tests/js/ifood-official.test.mjs`.
+
+---
+
 ## 6. Roteiro de gravação dos vídeos (ordem sugerida)
 
 Mantenha o relógio do computador visível (o painel também exibe um). Um vídeo por cenário, como o iFood pede; baixe o JSON de evidências ao final de cada bloco.
@@ -147,9 +182,11 @@ Antes de gravar, confirme com o Matheus qual será a loja de teste e que a flag 
 | Diagnóstico de leitura | `tests/test_ifood_catalog_diagnosis.py` | `includeItems`, vazio × falha de leitura, todas as categorias (inclusive vazias) |
 | Backend de escrita (≈ 250 testes) | `tests/test_ifood_catalog_homologation.py` | travas na ordem, bloqueio antes de qualquer rede, validação (título/descrição/preço/status/UUID/limites), corpos do contrato, categoria/item/grupos/contextos/idiomas/lote/Merchant, verificação ≤ 2 s e relato quando passa disso, cenários de erro, retry/backoff/`Retry-After`/timeout/renovação de token, auditoria (inclui falha de armazenamento), nenhuma credencial em erro/auditoria/log, **só a loja de teste chega ao iFood**, rotas (admin, produção bloqueada, flag, confirmação) |
 | Conferência por leitura posterior (v2, formato real da API) | `tests/test_ifood_verification.py` | caso reportado (raiz + 3 contextos, catálogo só com DEFAULT), herança da raiz, preço/reativação/adicionais, 1822 ms ≠ "fora do limite", propagação dentro/fora/nunca, leitura de diagnóstico, registro de cada leitura e auditoria sem credenciais, travas preservadas, módulo `propagation.py` |
+| Painel de disponibilidade (v3, formato real) | `tests/test_ifood_availability_rule.py` | caso reportado (UNAVAILABLE na raiz/DEFAULT fora de `unsellableItems`), raiz reativada com DEFAULT pausado, herança de contexto, categoria só com restrições, motivo desconhecido ≠ pausa manual, sem status = não verificado, IDs por item/produto/pizza e desencontros, adicionais (opção, grupo, sem status), indicadores = filtros = listagem, confirmação por categoria, invalidação do cache após escrita |
+| Interface (leitura) | `tests/js/ifood-official.test.mjs` | contagens/filtros com a mesma regra, rótulos (motivo não informado, não verificado), status geral × canal, adicionais, renderização do caso reportado |
 | Interface | `tests/js/ifood-homologation.test.mjs` | cabeçalho de confirmação só nas escritas, corpos e parsers (item, grupos, contextos, lote, horários, datas UTC), mensagens de erro, andamento do lote, evidências (horário do computador, sem segredo), render dos formulários (escrita travada sem permissão), diálogo de confirmação e diagnóstico |
 
-Resultado da última execução (02/12/2026): **680 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **31 testes JS** passando; `vite build` sem erros. Comandos:
+Resultado da última execução (03/12/2026): **701 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **36 testes JS** passando; `vite build` sem erros. Comandos:
 
 ```
 python -m pytest -q
