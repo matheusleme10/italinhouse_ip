@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from . import availability as av
 from .api import IFoodApi
+from .catalog_model import shifts_view
 from .config import IFoodSettings
 from .errors import IFoodError
 from .events import emit
@@ -503,6 +504,8 @@ class IFoodReader:
                     "categoryId": category.get("id"), "categoryName": category.get("name") or "Sem categoria",
                     "categoryStatus": category.get("status"), "statusFrom": item.get("statusFrom") or "listing",
                     "price": _price(item, primary), **verdict, "optionGroups": groups,
+                    # Agenda de disponibilidade (`item.shifts`, só leitura aqui): None = o iFood não informou; [] = sem agenda.
+                    "shifts": shifts_view(item.get("shifts")),
                 })
         by_kind = {k: 0 for k in av.KINDS}
         for i in items_out:

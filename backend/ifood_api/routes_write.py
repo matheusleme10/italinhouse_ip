@@ -121,6 +121,12 @@ def build_write_router(require_admin: Callable[[Request], None], *, actor_of: Ca
         svc, ctx = guard(request, response)
         return await _run(svc.set_item_status(ctx, merchant_id, item_id, await _read_json(request)))
 
+    @router.patch("/merchants/{merchant_id}/items/{item_id}/schedule")
+    async def item_schedule(merchant_id: str, item_id: str, request: Request, response: Response) -> dict:
+        """Agenda de disponibilidade do produto (corpo: `{shifts: [...]}`); o PATCH enviado ao iFood leva SOMENTE `shifts`."""
+        svc, ctx = guard(request, response)
+        return await _run(svc.set_item_schedule(ctx, merchant_id, item_id, await _read_json(request)))
+
     @router.patch("/merchants/{merchant_id}/options/{option_id}/price")
     async def option_price(merchant_id: str, option_id: str, request: Request, response: Response) -> dict:
         svc, ctx = guard(request, response)

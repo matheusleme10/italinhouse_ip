@@ -8,6 +8,7 @@ Todos os ids de item/produto/grupo/opção são UUID v4 gerados aqui (o iFood re
 """
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 import uuid
@@ -536,3 +537,104 @@ def opening_hours_body(merchant_id: str, data: Any) -> dict:
         out.append({"dayOfWeek": day, "start": start, "duration": duration})
     p.raise_if_any()
     return {"storeId": merchant_id, "shifts": out}
+
+
+# ------------------------------------------------------------------ agenda de disponibilidade do item (`item.shifts`)
+# Contrato (OpenAPI Catalog v2.0, lido em 02/12/2026): `Shift = {startTime, endTime, monday…sunday}`, TODOS obrigatórios; os exemplos
+# usam "00:00"–"23:59" e os sete dias `true`. `PATCH /items/{itemId}` é JSON Merge Patch: só o que vier no corpo muda — por isso o
+# corpo da agenda leva SOMENTE `shifts` (preço, status, adicionais e demais campos nunca entram). O que a documentação NÃO diz
+# (formato além de "HH:mm", virada de meia-noite, sobreposição, máximo de turnos, fuso, como limpar a agenda, datas especiais) NÃO é
+# assumido: estas regras são do PORTAL (conservadoras, nada é enviado fora delas) e estão listadas em HOMOLOGACAO_IFOOD.md §9.
+SHIFT_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+SHIFT_FIELDS = ("startTime", "endTime", *SHIFT_DAYS)
+MAX_SHIFTS = 10                                                         # limite do PORTAL (a documentação não informa máximo)
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_HHMM_READ = re.compile(r"^([01]\d|2[0-3]):[0-5]\d(:00)?$")             # leitura tolera "HH:mm:00"; o ENVIO é sempre "HH:mm"
+ITEM_FIELDS_KEPT = ("status", "price", "externalCode", "index", "categoryId", "productId", "contextModifiers")
+FLAT_LISTS_KEPT = ("optionGroups", "options", "products")
+
+
+def _minutes(value: str) -> int:
+    return int(value[:2]) * 60 + int(value[3:5])
+
+
+def shifts_view(raw: Any) -> list[dict] | None:
+    """Agenda como o iFood devolve (`item.shifts`), normalizada para comparação: `None` = campo ausente/ilegível,
+    `[]` = sem agenda. Ordem dos turnos e segundos "00" não importam; nada além dos campos do contrato é mantido."""
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        return None
+    out: list[dict] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            return None
+        start, end = str(entry.get("startTime") or ""), str(entry.get("endTime") or "")
+        if not (_HHMM_READ.match(start) and _HHMM_READ.match(end)):
+            return None
+        out.append({"startTime": start[:5], "endTime": end[:5], **{day: entry.get(day) is True for day in SHIFT_DAYS}})
+    out.sort(key=lambda s: (s["startTime"], s["endTime"], [s[d] for d in SHIFT_DAYS]))
+    return out
+
+
+def item_schedule_body(item_id: str, data: Any) -> dict:
+    """Corpo do `PATCH /items/{itemId}` da agenda: SOMENTE `{"shifts": [...]}`. Recusa localmente (nada vai ao iFood) quando:
+    o item não é UUID v4; não há turno (limpar a agenda não é documentado); há campo fora do contrato; horário fora de "HH:mm";
+    fim <= início (virada de meia-noite não é documentada); nenhum dia marcado; turnos do mesmo dia se sobrepõem."""
+    p = Problems()
+    d = as_dict(data, p)
+    uuid_field(item_id, "itemId", p)
+    raw_shifts = d.get("shifts")
+    if not isinstance(raw_shifts, list) or not raw_shifts:
+        p.add("shifts", "Informe ao menos um turno (o portal não limpa a agenda: a forma de remover turnos não está documentada pelo iFood).")
+        raw_shifts = []
+    elif len(raw_shifts) > MAX_SHIFTS:
+        p.add("shifts", f"No máximo {MAX_SHIFTS} turnos por produto (limite do portal; o iFood não informa um máximo).")
+        raw_shifts = []
+    by_day: dict[str, list[tuple[int, int]]] = {}
+    out: list[dict] = []
+    for i, raw in enumerate(raw_shifts):
+        field = f"shifts[{i}]"
+        shift = as_dict(raw, p, field)
+        for extra in sorted(set(shift) - set(SHIFT_FIELDS)):
+            p.add(f"{field}.{extra}", "Campo fora do contrato do iFood (turno aceita só startTime, endTime e os dias da semana).")
+        start, end = shift.get("startTime"), shift.get("endTime")
+        for name, value in (("startTime", start), ("endTime", end)):
+            if not isinstance(value, str) or not _HHMM.match(value):
+                p.add(f"{field}.{name}", "Use o formato HH:mm, de 00:00 a 23:59 (ex.: 11:00).")
+        days = []
+        for day in SHIFT_DAYS:
+            value = shift.get(day)
+            if not isinstance(value, bool):
+                p.add(f"{field}.{day}", "Obrigatório: true ou false.")
+            elif value:
+                days.append(day)
+        if shift and not days and all(isinstance(shift.get(day), bool) for day in SHIFT_DAYS):
+            p.add(f"{field}.days", "Marque ao menos um dia da semana.")
+        if isinstance(start, str) and isinstance(end, str) and _HHMM.match(start) and _HHMM.match(end):
+            begin, finish = _minutes(start), _minutes(end)
+            if finish <= begin:
+                p.add(f"{field}.endTime", "O fim deve ser depois do início (turno que passa da meia-noite não está documentado: crie dois turnos).")
+            else:
+                for day in days:
+                    for other_begin, other_end in by_day.get(day, []):
+                        if begin < other_end and other_begin < finish:
+                            p.add(f"{field}.startTime", f"Turnos no mesmo dia ({day}) não podem se sobrepor.")
+                    by_day.setdefault(day, []).append((begin, finish))
+        out.append({"startTime": start, "endTime": end, **{day: shift.get(day) is True for day in SHIFT_DAYS}})
+    p.raise_if_any()
+    return {"shifts": out}
+
+
+def schedule_integrity(flat: Any) -> dict[str, str]:
+    """Impressão digital dos campos que a agenda NÃO pode alterar (preço, status, código, categoria, contextos, adicionais,
+    produtos). Só campos estáveis do contrato; comparar antes e depois do PATCH prova que o merge patch não sobrescreveu nada."""
+    item = flat.get("item") if isinstance(flat, dict) and isinstance(flat.get("item"), dict) else {}
+    out = {f"item.{k}": json.dumps(item.get(k), sort_keys=True, ensure_ascii=False, default=str) for k in ITEM_FIELDS_KEPT}
+    for key in FLAT_LISTS_KEPT:
+        out[key] = json.dumps(flat.get(key) if isinstance(flat, dict) else None, sort_keys=True, ensure_ascii=False, default=str)
+    return out
+
+
+def schedule_integrity_diff(before: dict[str, str], after: dict[str, str]) -> list[str]:
+    return sorted(key for key in before if before[key] != after.get(key))

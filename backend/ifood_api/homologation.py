@@ -21,6 +21,7 @@ from .. import hosting
 from . import availability_ops as ops
 from . import catalog_model as model
 from . import propagation as prop
+from . import schedule_ops as sched
 from .api import ApiResult, IFoodApi
 from .audit import AuditTrail
 from .concurrency import ENTITY_LOCKS, entity_key
@@ -455,6 +456,71 @@ class Homologation:
         verification = await self._verify(mid, item_id, check, accepted=self._accepted(op), scope=scope, requested=requested)
         out["verification"] = await self._finish_verification(op, verification)
         return out
+
+    # ------------------------------------------------------------------ agenda de disponibilidade do item (`item.shifts`)
+    @staticmethod
+    def _item_name(flat: dict) -> str | None:
+        item = flat.get("item") if isinstance(flat.get("item"), dict) else {}
+        for product in flat.get("products") or []:
+            if isinstance(product, dict) and str(product.get("id")) == str(item.get("productId")) and product.get("name"):
+                return str(product["name"])
+        return None
+
+    async def set_item_schedule(self, ctx: WriteContext, merchant_id: str, item_id: str, data: Any) -> dict:
+        """Agenda de disponibilidade do produto (turnos por dia da semana) — `PATCH /items/{itemId}` com SOMENTE `shifts`.
+
+        O endpoint é JSON Merge Patch: só os campos enviados mudam. Por isso o corpo nunca leva preço, status, adicionais ou
+        qualquer outro campo (nem `PUT /items`, que substituiria o item inteiro). Mesmas travas, auditoria e janela de 2 s; o
+        item é lido ANTES (para não enviar o que já está igual) e DEPOIS (a agenda tem de aparecer, e os demais campos têm de
+        continuar iguais). Mesma fila por item que pausar/reativar: duas operações no mesmo produto nunca se cruzam."""
+        mid, body = self._prepare(ctx, "item.schedule", merchant_id, lambda _m: model.item_schedule_body(item_id, data))
+        async with ENTITY_LOCKS.hold(entity_key(mid, item_id)) as queued:
+            result = await self._change_schedule(ctx, mid, str(item_id).lower(), body)
+        result["technical"]["queued"] = queued
+        return result
+
+    async def _change_schedule(self, ctx: WriteContext, mid: str, item_id: str, body: dict) -> dict:
+        flat = await self.get_item(mid, item_id)                                       # leitura, antes de qualquer envio
+        item = flat.get("item") if isinstance(flat, dict) else None
+        if not isinstance(item, dict):
+            raise IFoodError("not_found", "O item não foi encontrado no iFood.")
+        name = self._item_name(flat)
+        wanted = model.shifts_view(body["shifts"]) or []
+        before = model.shifts_view(item.get("shifts"))
+        baseline = model.schedule_integrity(flat)
+        seen: dict[str, Any] = {"flat": flat}
+
+        wrote, operation, verification, sent = False, None, None, None
+        if before is None or before != wanted:
+            def check(read: Any) -> dict:
+                seen["flat"] = read
+                entity = read.get("item") if isinstance(read, dict) else None
+                found = model.shifts_view(entity.get("shifts")) if isinstance(entity, dict) else None
+                ok = found == wanted
+                return {"ok": ok, "observed": {"shifts": found}, "notes": [],
+                        "checks": [{"scope": "item", "field": "shifts", "expected": wanted, "observed": found, "ok": ok}]}
+
+            _result, operation = await self._send(ctx, mid, action="item.schedule", method="PATCH",
+                                                  path=f"{CATALOG}/{mid}/items/{self._seg(item_id)}",
+                                                  label="/catalog/v2.0/merchants/{merchantId}/items/{itemId}", body=body)
+            wrote, sent = True, body
+            verification = await self._verify(mid, item_id, check, accepted=self._accepted(operation), requested=[])
+
+        changed = model.schedule_integrity_diff(baseline, model.schedule_integrity(seen["flat"]))
+        if verification is not None:
+            verification["integrity"] = {"ok": not changed, "changed": changed, "fieldsCompared": list(baseline)}
+            verification = await self._finish_verification(operation, verification)
+        outcome = sched.decide(wrote=wrote, verification=verification, changed=changed)
+        propagation = ops.propagation_summary(verification)
+        final = model.shifts_view((seen["flat"].get("item") or {}).get("shifts")) if isinstance(seen["flat"], dict) else None
+        return {
+            "kind": "schedule", "id": item_id, "itemId": item_id, "name": name, "action": "schedule", "outcome": outcome,
+            "ok": outcome in sched.SUCCESS, "tone": sched.tone_for(outcome, propagation), "wrote": wrote,
+            "message": sched.message_for(outcome, name=name, wanted=wanted, changed=changed, propagation=propagation),
+            "before": {"shifts": before}, "after": {"shifts": final}, "requested": {"shifts": wanted},
+            "integrity": {"ok": not changed, "changed": changed}, "propagation": propagation,
+            "technical": {"sent": sent, "operation": operation, "verification": verification, "plan": {"noop": not wrote}},
+        }
 
     async def batch_update(self, ctx: WriteContext, merchant_id: str, kind: str, data: Any) -> dict:
         if kind not in ("price", "status"):

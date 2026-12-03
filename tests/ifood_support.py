@@ -150,12 +150,14 @@ class CatalogStore:
         self.lag = lag
         self.catalog_contexts = tuple(catalog_contexts) if catalog_contexts is not None else None
         self.reads = 0
+        self.merge_hook: Callable | None = None                     # testes: efeito colateral do merge patch (simula iFood que mexe em outro campo)
         base = f"/catalog/v2.0/merchants/{merchant}"
         uuid = r"[0-9a-f\-]{36}"
         fake.on_re("POST", rf"{base}/catalogs/[^/]+/categories", self._create_category)
         fake.on_re("PATCH", rf"{base}/catalogs/[^/]+/categories/({uuid})", self._patch_category)
         fake.on_re("PUT", rf"{base}/items", self._put_item)
         fake.on_re("GET", rf"{base}/items/({uuid})/flat", self._flat)
+        fake.on_re("PATCH", rf"{base}/items/({uuid})", self._merge_patch)
         fake.on_re("PATCH", rf"{base}/items/price", self._price)
         fake.on_re("PATCH", rf"{base}/items/status", self._status)
         fake.on_re("PATCH", rf"{base}/options/price", self._option_price)
@@ -222,6 +224,29 @@ class CatalogStore:
             queue[0] -= 1                                         # ainda propagando: devolve o estado antigo
             return httpx.Response(200, json=queue[1])
         return httpx.Response(200, json=copy.deepcopy(self.items[item_id]))
+
+    MERGE_FIELDS = ("status", "price", "externalCode", "index", "shifts")      # corpo do PATCH /items/{itemId} (OpenAPI Catalog v2)
+    SHIFT_KEYS = {"startTime", "endTime", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
+
+    def _merge_patch(self, call, m):
+        """`PATCH /items/{itemId}` = JSON Merge Patch (RFC 7386): só os campos enviados mudam (lista é SUBSTITUÍDA); resposta 200 sem corpo."""
+        item_id = m.group(1)
+        body = call.body
+        if item_id not in self.items:
+            return httpx.Response(404, json={"code": "NotFound", "message": "Item não encontrado"})
+        if not isinstance(body, dict) or not body or set(body) - set(self.MERGE_FIELDS):
+            return httpx.Response(400, json={"code": "BadRequest", "message": "Corpo inválido para o merge patch do item"})
+        for shift in body.get("shifts") or []:
+            required_ok = isinstance(shift, dict) and set(shift) == self.SHIFT_KEYS
+            if not required_ok or any(not isinstance(shift[d], bool) for d in self.SHIFT_KEYS - {"startTime", "endTime"}):
+                return httpx.Response(400, json={"code": "BadRequest", "message": "Shift inválido (todos os campos são obrigatórios)"})
+        self._hold_old(item_id)
+        item = self.items[item_id]["item"]
+        for key, value in body.items():
+            item[key] = copy.deepcopy(value)
+        if self.merge_hook:
+            self.merge_hook(item)
+        return httpx.Response(200)
 
     def _hold_old(self, item_id):
         if self.lag:
