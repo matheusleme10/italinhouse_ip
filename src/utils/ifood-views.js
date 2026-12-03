@@ -39,21 +39,30 @@ export function scopeItems(items = [], { category = '', query = '' } = {}) {
   return filterItems(inCategory, { kind: 'all', query });
 }
 
+// Produto com pelo menos um adicional indisponível (o próprio produto pode estar disponível: por isso há um filtro à parte).
+export const hasOptionDown = (item) => unavailableOptionCount(item) > 0;
+
 export function viewCounts(items = [], scope = {}) {
   const scoped = scopeItems(items, scope);
   const available = scoped.filter(isAvailable).length;
-  return { all: scoped.length, available, unavailable: scoped.length - available, byKind: countByAvailability(scoped) };
+  return { all: scoped.length, available, unavailable: scoped.length - available, byKind: countByAvailability(scoped), optionsDown: scoped.filter(hasOptionDown).length };
 }
+
+// Motivo "sintetizado" pelo portal (status UNAVAILABLE sem código do iFood) vira uma frase curta para o operador.
+export const NO_REASON_LABEL = 'Motivo não informado pelo iFood';
+const reasonLabel = (reason) => (reason.source === 'status' ? NO_REASON_LABEL : reason.label);
 
 export function reasonChoices(items = [], scope = {}) {
   return summarizeReasons(scopeItems(items, scope).filter((item) => !isAvailable(item)))
-    .map((r) => ({ code: r.code, label: r.label, count: r.count }));
+    .map((r) => ({ code: r.code, label: reasonLabel(r), count: r.count }));
 }
 
-// `view`: indisponíveis (tudo que não está disponível, inclusive não verificados) | disponíveis | todos. `kind` e `reason` refinam.
-export function listItems(items = [], { view = 'unavailable', category = '', kind = '', reason = '', query = '' } = {}) {
+// `view`: indisponíveis (tudo que não está disponível, inclusive não verificados) | disponíveis | todos. `kind` e `reason` refinam;
+// `options: 'unavailable'` mantém só os produtos com adicional indisponível (em qualquer situação do produto).
+export function listItems(items = [], { view = 'unavailable', category = '', kind = '', reason = '', query = '', options = '' } = {}) {
   const base = filterItems(scopeItems(items, { category }), { kind: view, query });
-  return base.filter((item) => (!kind || item.availability === kind) && (!reason || (item.reasons || []).some((r) => r.code === reason)));
+  return base.filter((item) => (!kind || item.availability === kind) && (!reason || (item.reasons || []).some((r) => r.code === reason))
+    && (options !== 'unavailable' || hasOptionDown(item)));
 }
 
 // Itens por categoria, na ordem do cardápio (categorias sem itens aparecem vazias para o operador enxergar o cadastro completo).
@@ -88,10 +97,12 @@ export function unavailableOptionCount(item) {
   return (item?.optionGroups || []).reduce((sum, group) => sum + (group.options || []).filter((o) => o.available === false).length, 0);
 }
 
+// Motivos com código do iFood, sem repetir. O motivo "sintetizado" (source: status) fica de fora: a situação já diz "motivo não informado".
 export function uniqueReasonLabels(item) {
   const seen = new Set();
   const labels = [];
   for (const reason of item?.reasons || []) {
+    if (reason.source === 'status') continue;
     const label = reason.label || reason.code;
     if (!label || seen.has(label)) continue;
     seen.add(label);

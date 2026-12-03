@@ -30,6 +30,11 @@ export function useIFoodWorkspace({ canSeeTechnical = true } = {}) {
   const [guardError, setGuardError] = useState('');
   const [scope, setScope] = useState('all');
   const triedCatalog = useRef('');
+  // Respostas atrasadas: trocar de unidade (ou pedir outra leitura) enquanto uma consulta está em andamento NUNCA pode deixar a
+  // resposta antiga aparecer sob a unidade nova. `loadSeq` numera as leituras do catálogo; `merchantRef` é a unidade atual.
+  const loadSeq = useRef(0);
+  const merchantRef = useRef('');
+  merchantRef.current = merchantId;
 
   const setErr = useCallback((key, value) => setErrors((previous) => ({ ...previous, [key]: value })), []);
   const setBusyKey = useCallback((key, value) => setBusy((previous) => ({ ...previous, [key]: value })), []);
@@ -57,17 +62,21 @@ export function useIFoodWorkspace({ canSeeTechnical = true } = {}) {
   useEffect(() => {
     if (!merchantId) return undefined;
     let alive = true;
-    setOverview(null); setCatalogs(null); setSnapshot(null); setCatalogId(''); setReport(null); setErr('overview', ''); setErr('catalogs', ''); setScope('all');
+    loadSeq.current += 1;                                   // invalida a leitura do catálogo que estiver em andamento (outra unidade)
+    setOverview(null); setCatalogs(null); setSnapshot(null); setCatalogId(''); setReport(null); setErr('overview', ''); setErr('catalogs', ''); setErr('catalog', ''); setScope('all');
+    setBusyKey('catalog', false);
     triedCatalog.current = '';
     ifoodApi.merchant(merchantId).then((r) => { if (alive) { if (r.ok) setOverview(r.data); else setErr('overview', describeError(r)); } });
     ifoodApi.catalogs(merchantId).then((r) => { if (alive) { if (r.ok) setCatalogs(r.data.catalogs || []); else setErr('catalogs', describeError(r)); } });
     return () => { alive = false; };
-  }, [merchantId, setErr]);
+  }, [merchantId, setErr, setBusyKey]);
 
   const loadCatalog = useCallback(async (id = catalogId, refresh = false) => {
     if (!merchantId) return;
+    const seq = ++loadSeq.current;
     setBusyKey('catalog', true); setErr('catalog', '');
     const r = await ifoodApi.catalog(merchantId, { catalogId: id || undefined, refresh });
+    if (seq !== loadSeq.current || merchantRef.current !== merchantId) return;      // resposta velha: outra leitura/unidade já assumiu
     if (r.ok) { setSnapshot(r.data); setCatalogId(r.data.catalog?.catalogId || id || ''); } else setErr('catalog', describeError(r));
     setBusyKey('catalog', false);
   }, [merchantId, catalogId, setBusyKey, setErr]);
@@ -83,6 +92,7 @@ export function useIFoodWorkspace({ canSeeTechnical = true } = {}) {
     if (!merchantId) return;
     setBusyKey('diagnose', true); setErr('diagnose', '');
     const r = await ifoodApi.diagnostics(merchantId, catalogId || undefined);
+    if (merchantRef.current !== merchantId) return;
     if (r.ok) setReport(r.data); else setErr('diagnose', describeError(r));
     setBusyKey('diagnose', false);
   }, [merchantId, catalogId, setBusyKey, setErr]);
@@ -92,16 +102,19 @@ export function useIFoodWorkspace({ canSeeTechnical = true } = {}) {
     if (!merchantId) return;
     setGuardError('');
     const r = await homologationApi.status(merchantId);
+    if (merchantRef.current !== merchantId) return;          // a trava de OUTRA unidade nunca habilita botões desta
     if (r.ok) setGuard(r.data); else { setGuard(null); setGuardError(describeWriteError(r)); }
   }, [merchantId]);
   useEffect(() => { setGuard(null); loadGuard(); }, [loadGuard]);
 
   const actions = useAvailabilityActions({ merchantId, catalogId, canWrite: guard?.canWrite, reload: () => loadCatalog(catalogId, false) });
   const selected = useMemo(() => (merchants || []).find((m) => m.id === merchantId) || null, [merchants, merchantId]);
+  // Ainda conectando/listando as unidades (nem erro, nem "sem configuração"): as páginas mostram "conectando", não "selecione uma unidade".
+  const loadingUnits = merchants === null && !errors.status && !errors.merchants && !(status && !status.configured) && !(auth && !auth.ok);
 
   return {
     status, auth, merchants, merchantId, setMerchantId, selected, overview, catalogs, catalogId, snapshot, errors, busy, report, guard, guardError, loadGuard,
-    scope, setScope, actions, connect, loadCatalog, ensureCatalog, diagnose, canSeeTechnical,
+    scope, setScope, actions, connect, loadCatalog, ensureCatalog, diagnose, canSeeTechnical, loadingUnits,
   };
 }
 

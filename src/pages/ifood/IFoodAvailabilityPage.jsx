@@ -26,6 +26,7 @@ export function IFoodAvailabilityPage() {
   const [category, setCategory] = useState('');
   const [kind, setKind] = useState('');
   const [reason, setReason] = useState('');
+  const [addons, setAddons] = useState('');
   const [query, setQuery] = useState('');
   useEffect(() => { ensureCatalog(); }, [ensureCatalog]);
 
@@ -35,12 +36,13 @@ export function IFoodAvailabilityPage() {
   const recorte = { category: activeCategory, query };
   const counts = useMemo(() => viewCounts(items, recorte), [items, activeCategory, query]); // eslint-disable-line react-hooks/exhaustive-deps
   const reasons = useMemo(() => reasonChoices(items, recorte), [items, activeCategory, query]); // eslint-disable-line react-hooks/exhaustive-deps
-  const visible = useMemo(() => listItems(items, { view, category: activeCategory, kind: view === 'available' ? '' : kind, reason: view === 'available' ? '' : reason, query }),
-    [items, view, activeCategory, kind, reason, query]);
+  const visible = useMemo(() => listItems(items, { view, category: activeCategory, kind: view === 'available' ? '' : kind, reason: view === 'available' ? '' : reason, query, options: addons }),
+    [items, view, activeCategory, kind, reason, query, addons]);
 
-  if (!merchantId) return <p className="ifo-muted">Selecione uma unidade para ver a disponibilidade.</p>;
+  if (!merchantId) return <p className="ifo-muted" role="status">{ws.loadingUnits ? 'Conectando ao iFood e carregando as unidades…' : 'Selecione uma unidade para ver a disponibilidade.'}</p>;
   if (!snapshot) {
-    return <section className="access-table-card ifo-block"><p className="ifo-muted">{busy.catalog ? 'Consultando o iFood…' : ws.errors.catalog || 'Aguardando a leitura do catálogo.'}</p>
+    // O motivo detalhado do erro já aparece no aviso vermelho do topo; aqui só o estado e a saída (sem repetir a mensagem).
+    return <section className="access-table-card ifo-block"><p className="ifo-muted" role="status">{busy.catalog ? 'Consultando o iFood…' : ws.errors.catalog ? 'Não foi possível ler o catálogo desta unidade.' : 'Aguardando a leitura do catálogo.'}</p>
       {!busy.catalog && ws.catalogs && <button type="button" className="ifo-primary" onClick={() => ws.loadCatalog(ws.catalogId, false)}>Tentar novamente</button>}</section>;
   }
 
@@ -84,11 +86,15 @@ export function IFoodAvailabilityPage() {
               </select>
             </>
           )}
+          <select className="ifo-select" value={addons} onChange={(event) => setAddons(event.target.value)} aria-label="Adicionais">
+            <option value="">Adicionais: todos os produtos</option>
+            <option value="unavailable">Só com adicional indisponível ({counts.optionsDown})</option>
+          </select>
         </div>
-        <p className="ifo-muted">{visible.length} produto(s) na lista.</p>
+        <p className="ifo-muted" role="status">{visible.length} produto(s) na lista{addons ? ' (com adicional indisponível: abra “grupos de adicionais” para reativar)' : ''}.</p>
 
         <ActionResultCard actions={actions} showTechnical={ws.canSeeTechnical} />
-        <AvailabilityTable items={visible} actions={actions} scope={scope} unitName={selected?.name} showTechnical={ws.canSeeTechnical} />
+        <AvailabilityTable items={visible} actions={actions} scope={scope} unitName={selected?.name} showTechnical={ws.canSeeTechnical} openOptions={Boolean(addons)} />
         <ActionConfirm actions={actions} merchantName={selected?.name} snapshot={snapshot} scope={scope} onScope={setScope} />
       </section>
     </>

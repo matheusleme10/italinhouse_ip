@@ -38,14 +38,14 @@ export function MenuByCategory({ groups, showTechnical = false }) {
               {paused && <span className="ifo-badge ifo-manual">Categoria pausada</span>}
             </summary>
             {group.items.length ? (
-              <div className="access-table-wrap"><table className="access-table ifo-items">
+              <div className="access-table-wrap"><table className="access-table ifo-items ifo-cardrows">
                 <thead><tr><th>Produto</th><th>Preço</th><th>Situação</th><th>Adicionais</th></tr></thead>
                 <tbody>{group.items.map((item) => (
                   <tr key={item.id || item.productId || item.name}>
                     <td><strong>{item.name || 'Produto sem nome'}</strong>{showTechnical && <TechnicalDetails item={item} />}</td>
-                    <td>{formatPrice(item.price)}</td>
-                    <td><KindBadge kind={item.availability} /></td>
-                    <td><Addons item={item} /></td>
+                    <td data-label="Preço">{formatPrice(item.price)}</td>
+                    <td data-label="Situação"><KindBadge kind={item.availability} /></td>
+                    <td data-label="Adicionais"><Addons item={item} /></td>
                   </tr>
                 ))}</tbody>
               </table></div>

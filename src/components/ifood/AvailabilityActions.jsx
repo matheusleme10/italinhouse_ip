@@ -12,28 +12,39 @@ export function useAvailabilityActions({ merchantId, catalogId, canWrite, reload
   const [running, setRunning] = useState('');
   const [results, setResults] = useState({});
   const [last, setLast] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
+  const merchantRef = useRef(merchantId);
+  merchantRef.current = merchantId;
 
-  useEffect(() => { setPending(null); setResults({}); setLast(null); }, [merchantId, catalogId]);
+  useEffect(() => { setPending(null); setResults({}); setLast(null); setRefreshing(false); }, [merchantId, catalogId]);
 
   const ask = useCallback((target) => setPending(target), []);
   const cancel = useCallback(() => setPending(null), []);
+  // `running` só termina DEPOIS da releitura da listagem: até lá nenhum botão aceita novo clique sobre dados que já mudaram. O
+  // resultado aparece assim que o iFood responde (não espera a releitura); a tela avisa que a lista está sendo atualizada.
   const confirm = useCallback(async (target) => {
     setPending(null);
     const key = targetKey(target);
     setRunning(key);
+    const startedIn = merchantId;
     const result = await changeAvailability(merchantId, target, catalogId);
-    const entry = oplog.add(toLogEntry(target, result));
+    const entry = oplog.add(toLogEntry(target, result));                    // a evidência é sempre registrada, mesmo se a unidade mudou
     const record = { key, target, view: interpret(result, target), at: entry.at };
-    setResults((previous) => ({ ...previous, [key]: record }));
-    setLast(record);
+    const sameUnit = merchantRef.current === startedIn;                     // trocou de unidade durante a operação: não mostra o resultado na outra
+    if (sameUnit) {
+      setResults((previous) => ({ ...previous, [key]: record }));
+      setLast(record);
+      setRefreshing(true);
+      try { await reloadRef.current?.(); } catch { /* a releitura mostra o próprio erro */ }     // consulta de novo: listagem e indicadores
+      setRefreshing(false);
+    }
     setRunning('');
-    try { await reloadRef.current?.(); } catch { /* a releitura mostra o próprio erro */ }       // consulta de novo: listagem e indicadores
     return record;
   }, [merchantId, catalogId]);
 
-  return { pending, running, results, last, ask, cancel, confirm, canWrite: Boolean(canWrite), dismissLast: () => setLast(null) };
+  return { pending, running, refreshing, results, last, ask, cancel, confirm, canWrite: Boolean(canWrite), dismissLast: () => setLast(null) };
 }
 
 const TONE_CLASS = { ok: 'ifo-result-ok', warn: 'ifo-result-warn', bad: 'ifo-result-bad' };
@@ -101,12 +112,13 @@ export function ActionResultCard({ actions, showTechnical = true }) {
   const { view, target } = record;
   const tech = view.technical;
   return (
-    <div className={`ifo-result ${TONE_CLASS[view.tone] || TONE_CLASS.warn}`} role={view.ok ? 'status' : 'alert'}>
+    <div className={`ifo-result ifo-result-sticky ${TONE_CLASS[view.tone] || TONE_CLASS.warn}`} role={view.ok ? 'status' : 'alert'} data-testid="action-result">
       <header>
         <strong>{view.title}</strong><span>{ACTION_LABEL[target.action]} · {view.name || target.name}</span>
         <button type="button" className="ifo-link" onClick={actions.dismissLast}>Fechar</button>
       </header>
       <p>{view.message}</p>
+      {actions.refreshing && <p className="ifo-muted ifo-refreshing" role="status">Atualizando a lista e os números a partir do iFood…</p>}
       {view.remaining.length > 0 && (
         <ul className="ifo-fields">{view.remaining.map((reason) => <li key={reason.code}><strong>{reason.label}</strong> <small>({reason.code})</small></li>)}</ul>
       )}

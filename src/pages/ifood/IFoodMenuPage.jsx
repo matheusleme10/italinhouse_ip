@@ -24,9 +24,9 @@ export function IFoodMenuPage() {
   const groups = useMemo(() => groupByCategory(items, snapshot, { category: activeCategory, query, view }), [items, snapshot, activeCategory, query, view]);
   const counts = useMemo(() => viewCounts(items, { category: activeCategory, query }), [items, activeCategory, query]);
 
-  if (!merchantId) return <p className="ifo-muted">Selecione uma unidade para ver o cardápio.</p>;
+  if (!merchantId) return <p className="ifo-muted" role="status">{ws.loadingUnits ? 'Conectando ao iFood e carregando as unidades…' : 'Selecione uma unidade para ver o cardápio.'}</p>;
   if (!snapshot) {
-    return <section className="access-table-card ifo-block"><p className="ifo-muted">{busy.catalog ? 'Consultando o iFood…' : ws.errors.catalog || 'Aguardando a leitura do catálogo.'}</p>
+    return <section className="access-table-card ifo-block"><p className="ifo-muted" role="status">{busy.catalog ? 'Consultando o iFood…' : ws.errors.catalog ? 'Não foi possível ler o catálogo desta unidade.' : 'Aguardando a leitura do catálogo.'}</p>
       {!busy.catalog && ws.catalogs && <button type="button" className="ifo-primary" onClick={() => ws.loadCatalog(ws.catalogId, false)}>Tentar novamente</button>}</section>;
   }
 

@@ -102,3 +102,37 @@ textarea.ifo-input{resize:vertical;min-height:60px}
 .ifo-embedded{border:0;box-shadow:none;padding:12px 0 0}
 [data-theme="dark"] .ifo-cat{background:var(--ih-card,#111827);border-color:var(--ih-border,#374151)}
 [data-theme="dark"] .ifo-unitbar label,[data-theme="dark"] .ifo-inline{color:var(--ih-sub,#9ca3af)}
+
+/* ---- Revisão final: celular/tablet, feedback visível e adicionais ---- */
+/* A coluna principal nunca pode ser mais larga que a tela (a tabela rola dentro do próprio contêiner, não a página). */
+.ifo-page,.ifo-block{grid-template-columns:minmax(0,1fr)}
+.ifo-page,.ifo-page>*,.ifo-block,.ifo-block>*{min-width:0;max-width:100%}
+/* O resultado da operação acompanha a rolagem: o operador clica no fim de uma lista longa e vê a confirmação sem voltar ao topo. */
+.ifo-result-sticky{position:sticky;top:8px;z-index:30;max-height:46vh;overflow:auto;box-shadow:0 10px 28px rgba(16,24,40,.16)}
+.ifo-refreshing{font-weight:700}
+.ifo-opts-note{display:block;margin-top:4px;color:#92400e;font-weight:800}
+[data-theme="dark"] .ifo-opts-note{color:#fcd34d}
+@media(max-width:860px){.ifo-result-sticky{top:64px}}
+/* Celular: cada produto vira um cartão (o botão Pausar/Reativar fica sempre à vista, sem rolar para o lado). */
+@media(max-width:700px){
+  .access-table.ifo-cardrows,.access-table.ifo-cardrows.ifo-items{min-width:0;width:100%}
+  .ifo-cardrows thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .ifo-cardrows,.ifo-cardrows tbody,.ifo-cardrows tr,.ifo-cardrows td{display:block;width:100%;box-sizing:border-box}
+  .ifo-cardrows tr{padding:12px 0;border-bottom:1px solid #e4e7ec}
+  .ifo-cardrows td{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:4px 0;border:0;text-align:right}
+  .ifo-cardrows td::before{content:attr(data-label);flex:0 0 76px;color:#667085;font-size:11px;font-weight:800;text-align:left}
+  .ifo-cardrows td:first-child{display:block;min-width:0;padding-bottom:6px;text-align:left;font-size:14px}
+  .ifo-cardrows td:first-child::before{content:none}
+  .ifo-cardrows td>div{display:grid;gap:4px;justify-items:end;min-width:0}
+  .ifo-cardrows .ifo-reason-list{margin:0;padding:0;list-style:none;text-align:right}
+  .ifo-cardrows .ifo-act{align-items:flex-end}
+  .ifo-cardrows .ifo-act-btn{min-height:40px;min-width:120px}
+  .ifo-cardrows td[data-label="Ação"]{padding-top:8px}
+}
+@media(max-width:520px){
+  .ifo-toolbar{flex-direction:row;align-items:stretch}
+  .ifo-toolbar>input,.ifo-toolbar>.ifo-select{flex:1 1 100%;min-width:0;width:100%}
+  .ifo-page .access-section-heading{gap:10px}
+  .ifo-dialog{padding:16px}.ifo-dl{grid-template-columns:1fr;gap:2px}.ifo-dl dd{margin-bottom:8px}
+  .ifo-dialog .ifo-row>button{flex:1 1 0}
+}

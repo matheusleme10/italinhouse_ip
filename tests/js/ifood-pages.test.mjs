@@ -108,6 +108,7 @@ async function env() {
     export { IFoodHomologationPage } from './src/pages/ifood/IFoodHomologationPage.jsx';
     export { AvailabilityTable } from './src/components/ifood/AvailabilityTable.jsx';
     export { MenuByCategory } from './src/components/ifood/MenuByCategory.jsx';
+    export { ActionResultCard } from './src/components/ifood/AvailabilityActions.jsx';
   `);
   const { renderToStaticMarkup } = await import(pathToFileURL(resolve('node_modules/react-dom/server.js')).href);
   const React = (await import(pathToFileURL(resolve('node_modules/react/index.js')).href)).default;
@@ -165,8 +166,65 @@ test('página Disponibilidade: sem escrita liberada explica o bloqueio; sem leit
   const locked = page('IFoodAvailabilityPage', { guard: { canWrite: false, blockers: ['IFOOD_WRITES_ENABLED está desligada neste ambiente.'] } });
   assert.match(locked, /Pausar e reativar estão bloqueados/); assert.match(locked, /IFOOD_WRITES_ENABLED/);
   assert.match(page('IFoodAvailabilityPage', { snapshot: null, busy: { catalog: true } }), /Consultando o iFood/);
-  assert.match(page('IFoodAvailabilityPage', { snapshot: null, errors: { catalog: 'Falha de rede ao falar com o iFood.' } }), /Falha de rede/);
+  // O detalhe do erro está no aviso vermelho do topo (IFoodWorkspace); a página só diz o estado e oferece "Tentar novamente" (sem repetir).
+  const failed = page('IFoodAvailabilityPage', { snapshot: null, errors: { catalog: 'Falha de rede ao falar com o iFood.' } });
+  assert.match(failed, /Não foi possível ler o catálogo desta unidade/); assert.match(failed, /Tentar novamente/); assert.ok(!/Falha de rede/.test(failed), 'mensagem repetida');
   assert.match(page('IFoodAvailabilityPage', { merchantId: '' }), /Selecione uma unidade/);
+  const connecting = page('IFoodAvailabilityPage', { merchantId: '', loadingUnits: true });                    // ainda conectando: não pede para "selecionar"
+  assert.match(connecting, /Conectando ao iFood/); assert.ok(!/Selecione uma unidade/.test(connecting));
+});
+
+// ------------------------------------------------------------------ adicionais e rótulos (revisão final)
+const WITH_OPTIONS = [
+  mk('b1', 'Filé com Fritas', 'Pratos', 'available', { optionGroups: [{ id: 'g1', name: 'Adicionais', status: 'AVAILABLE', options: [
+    { id: 'o1', name: 'Bacon extra', price: 4.5, available: false, availability: 'unexplained' }, { id: 'o2', name: 'Queijo extra', price: 3, available: true, availability: 'available' }] }] }),
+  mk('b2', 'Sanduíche', 'Lanches', 'available', { optionGroups: [{ id: 'g2', name: 'Molhos', status: 'AVAILABLE', options: [{ id: 'o3', name: 'Barbecue', price: 2, available: true, availability: 'available' }] }] }),
+  mk('b3', 'Hambúrguer', 'Lanches', 'manual_pause', { reasons: [{ code: 'ITEM_PAUSED', label: 'Item pausado', kind: 'manual_pause', scope: 'item' }],
+    optionGroups: [{ id: 'g3', name: 'Extras', status: 'AVAILABLE', options: [{ id: 'o4', name: 'Cheddar', price: 3, available: false, availability: 'unexplained' }] }] }),
+  mk('b4', 'Suco', 'Bebidas', 'available'),
+];
+
+test('adicionais: filtro "só com adicional indisponível" vale em qualquer situação do produto e a contagem bate com a lista', () => {
+  const counts = views.viewCounts(WITH_OPTIONS);
+  assert.equal(counts.optionsDown, 2);
+  const shown = views.listItems(WITH_OPTIONS, { view: 'all', options: 'unavailable' });
+  assert.deepEqual(shown.map((i) => i.name), ['Filé com Fritas', 'Hambúrguer']);                    // produto disponível COM adicional pausado aparece
+  assert.equal(shown.length, counts.optionsDown);
+  assert.deepEqual(views.listItems(WITH_OPTIONS, { view: 'available', options: 'unavailable' }).map((i) => i.name), ['Filé com Fritas']);
+  assert.equal(views.listItems(WITH_OPTIONS, { view: 'all', options: '' }).length, 4);              // sem o filtro nada muda
+  assert.equal(views.viewCounts(WITH_OPTIONS, { category: 'cat-Lanches' }).optionsDown, 1);          // o recorte de categoria vale também aqui
+  assert.equal(views.hasOptionDown(WITH_OPTIONS[3]), false);
+});
+
+test('motivo sintetizado pelo status vira frase curta e não repete a situação; códigos do iFood continuam com o rótulo original', () => {
+  const synthesized = mk('c1', 'Espaguete', 'Pratos', 'unexplained', { reasons: [{ code: 'ITEM_STATUS_UNAVAILABLE', label: 'Item com status UNAVAILABLE no canal; o iFood não informou o motivo', kind: 'unexplained', scope: 'item', source: 'status' }] });
+  const coded = mk('c2', 'Hambúrguer', 'Lanches', 'manual_pause', { reasons: [{ code: 'ITEM_PAUSED', label: 'Item pausado', kind: 'manual_pause', scope: 'item', source: 'ifood' }] });
+  assert.deepEqual(views.uniqueReasonLabels(synthesized), []);                                      // a lista não repete "motivo não informado"
+  assert.deepEqual(views.uniqueReasonLabels(coded), ['Item pausado']);
+  const choices = views.reasonChoices([synthesized, coded]);
+  assert.equal(choices.find((c) => c.code === 'ITEM_STATUS_UNAVAILABLE').label, views.NO_REASON_LABEL);
+  assert.equal(views.NO_REASON_LABEL, 'Motivo não informado pelo iFood');
+  assert.equal(choices.find((c) => c.code === 'ITEM_PAUSED').label, 'Item pausado');
+});
+
+test('tabela de disponibilidade: rótulos para o celular, aviso de adicional indisponível e grupos abertos só quando o filtro de adicionais está ativo', async () => {
+  const { mod, render, stubActions } = await env();
+  const closed = render(mod.AvailabilityTable, { items: WITH_OPTIONS.slice(0, 2), actions: stubActions(), scope: 'all', unitName: 'Loja Teste', showTechnical: false });
+  for (const label of ['Categoria', 'Unidade', 'Preço', 'Situação', 'Ação']) assert.match(closed, new RegExp(`data-label="${label}"`), label);
+  assert.match(closed, /ifo-cardrows/); assert.match(closed, /1 adicional indisponível/);
+  assert.ok(!/<details class="ifo-options" open/.test(closed));
+  const opened = render(mod.AvailabilityTable, { items: WITH_OPTIONS.slice(0, 2), actions: stubActions(), scope: 'all', unitName: 'Loja Teste', showTechnical: false, openOptions: true });
+  assert.equal((opened.match(/<details class="ifo-options" open/g) || []).length, 1);               // só o produto que TEM adicional indisponível abre
+  assert.ok(!/-0000-4000-8000/.test(outsideDetails(opened)), 'nenhum UUID à vista');
+});
+
+test('resultado da operação: avisa que a lista está sendo atualizada e acompanha a rolagem', async () => {
+  const { mod, render, stubActions } = await env();
+  const view = { ok: true, tone: 'ok', title: 'Reativado e confirmado', message: 'ok', remaining: [], propagation: null, technical: null, name: 'Espaguete' };
+  const last = { key: 'item:x', target: { kind: 'item', id: 'x', action: 'reactivate', name: 'Espaguete' }, view };
+  const refreshing = render(mod.ActionResultCard, { actions: { ...stubActions(), last, refreshing: true }, showTechnical: false });
+  assert.match(refreshing, /Atualizando a lista e os números a partir do iFood/); assert.match(refreshing, /ifo-result-sticky/);
+  assert.ok(!/Atualizando a lista/.test(render(mod.ActionResultCard, { actions: { ...stubActions(), last, refreshing: false }, showTechnical: false })));
 });
 
 test('página Cardápio: uma seção por categoria (ordem do iFood, vazias incluídas), categoria pausada sinalizada, criação recolhida', async () => {

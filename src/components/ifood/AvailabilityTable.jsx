@@ -34,13 +34,13 @@ export function TechnicalDetails({ item }) {
   );
 }
 
-function OptionGroups({ item, actions, scope }) {
+function OptionGroups({ item, actions, scope, open = false }) {
   const groups = item.optionGroups || [];
   if (!groups.length) return null;
   const down = unavailableOptionCount(item);
   const unknown = groups.some((g) => g.unknownOptions);
   return (
-    <details className="ifo-options">
+    <details className="ifo-options" open={open && down > 0}>
       <summary>{groups.length} grupo(s) de adicionais{down ? ` — ${down} indisponível(is)` : ''}{unknown ? ' — há não verificados' : ''}</summary>
       {groups.map((group) => (
         <div key={group.id || group.name}><b>{group.name || 'Grupo'}</b>{group.status && group.status !== 'AVAILABLE' ? <small> grupo {group.status}</small> : null}
@@ -59,22 +59,28 @@ function OptionGroups({ item, actions, scope }) {
   );
 }
 
-export function AvailabilityTable({ items, actions = null, scope = 'all', unitName = '', showTechnical = false }) {
+export function OptionsNote({ item }) {
+  const down = unavailableOptionCount(item);
+  return down ? <small className="ifo-opts-note">{down === 1 ? '1 adicional indisponível' : `${down} adicionais indisponíveis`}</small> : null;
+}
+
+// `data-label` alimenta o layout em cartões do celular (a tabela larga some; cada linha vira um cartão com o botão à vista).
+export function AvailabilityTable({ items, actions = null, scope = 'all', unitName = '', showTechnical = false, openOptions = false }) {
   if (!items.length) return <div className="access-empty">Nenhum produto para estes filtros.</div>;
   return (
-    <div className="access-table-wrap"><table className="access-table ifo-items ifo-avail-table">
+    <div className="access-table-wrap" aria-busy={actions?.refreshing ? 'true' : undefined}><table className="access-table ifo-items ifo-avail-table ifo-cardrows">
       <thead><tr><th>Produto</th><th>Categoria</th><th>Unidade</th><th>Preço</th><th>Situação</th>{actions && <th>Ação</th>}</tr></thead>
       <tbody>{items.map((item) => (
         <tr key={item.id || item.productId || item.name}>
           <td><strong>{item.name || 'Produto sem nome'}</strong>
-            <OptionGroups item={item} actions={actions} scope={scope} />
+            <OptionGroups item={item} actions={actions} scope={scope} open={openOptions} />
             {showTechnical && <TechnicalDetails item={item} />}
           </td>
-          <td>{item.categoryName || '—'}{item.categoryStatus && item.categoryStatus !== 'AVAILABLE' ? <small>categoria pausada</small> : null}</td>
-          <td>{unitName || '—'}</td>
-          <td>{formatPrice(item.price)}</td>
-          <td><KindBadge kind={item.availability} /><ReasonText item={item} /></td>
-          {actions && <td>{item.id ? <RowAction actions={actions} target={targetFromItem(item, { scope })} /> : <small>sem identificador</small>}</td>}
+          <td data-label="Categoria">{item.categoryName || '—'}{item.categoryStatus && item.categoryStatus !== 'AVAILABLE' ? <small>categoria pausada</small> : null}</td>
+          <td data-label="Unidade">{unitName || '—'}</td>
+          <td data-label="Preço">{formatPrice(item.price)}</td>
+          <td data-label="Situação"><div><KindBadge kind={item.availability} /><ReasonText item={item} /><OptionsNote item={item} /></div></td>
+          {actions && <td data-label="Ação">{item.id ? <RowAction actions={actions} target={targetFromItem(item, { scope })} /> : <small>sem identificador</small>}</td>}
         </tr>
       ))}</tbody>
     </table></div>
