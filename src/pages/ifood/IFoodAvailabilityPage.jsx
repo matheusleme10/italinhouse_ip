@@ -60,6 +60,18 @@ export function IFoodAvailabilityPage() {
         {snapshot.warnings?.length > 0 && <div className="av2-banner" role="status">{snapshot.warnings.join(' · ')}</div>}
         {guard && !guard.canWrite && <p className="ifo-muted">Pausar e reativar estão bloqueados neste ambiente: {guard.blockers?.[0] || 'escritas não liberadas'}</p>}
 
+        <div className="ifo-kpi-strip" aria-label="Resumo da disponibilidade">
+          <div className="ifo-kpi-tile"><span>Total de produtos</span><strong>{counts.all}</strong></div>
+          <div className="ifo-kpi-tile is-ok"><span>Disponíveis</span><strong>{counts.available}</strong></div>
+          <div className="ifo-kpi-tile is-danger"><span>Indisponíveis</span><strong>{counts.unavailable}</strong></div>
+          {counts.optionsDown > 0 && (
+            <div className="ifo-kpi-tile is-warn"><span>Com adicional indisponível</span><strong>{counts.optionsDown}</strong></div>
+          )}
+          {counts.byKind.unknown > 0 && (
+            <div className="ifo-kpi-tile is-neutral"><span>Não verificados</span><strong>{counts.byKind.unknown}</strong></div>
+          )}
+        </div>
+
         <div className="av2-tabs ifo-filters" role="tablist" aria-label="Situação dos produtos">
           {VIEWS.map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={view === id} className={view === id ? 'active' : ''} onClick={() => { setView(id); setKind(''); setReason(''); }}>

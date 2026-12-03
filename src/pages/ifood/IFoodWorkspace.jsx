@@ -4,6 +4,8 @@ import { describeError, ifoodApi } from '../../utils/ifood-official.js';
 import { describeWriteError, homologationApi } from '../../utils/ifood-homologation.js';
 import { ifoodPage } from '../../utils/ifood-nav.js';
 import { merchantOptions } from '../../utils/ifood-views.js';
+import { brandById, identifyBrand } from '../../utils/brands.js';
+import { brandThemeVars } from '../../config/brand-themes.js';
 import { useAvailabilityActions } from '../../components/ifood/AvailabilityActions.jsx';
 import { IFoodMenuPage } from './IFoodMenuPage.jsx';
 import { IFoodAvailabilityPage } from './IFoodAvailabilityPage.jsx';
@@ -131,7 +133,10 @@ function UnitBar({ ws }) {
   if (!options.length) return null;
   return (
     <div className="ifo-unitbar">
-      <label htmlFor="ifo-unit">Unidade</label>
+      <span className="ifo-unitbar-brand">
+        <span className="ifo-unitbar-dot" aria-hidden="true" />
+        <label htmlFor="ifo-unit">Unidade</label>
+      </span>
       <select id="ifo-unit" className="ifo-select" value={ws.merchantId} onChange={(event) => ws.setMerchantId(event.target.value)} aria-label="Unidade">
         {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
       </select>
@@ -147,10 +152,11 @@ export function IFoodWorkspace({ page = 'ifood-menu', onNavigate = () => {}, can
   const anyError = Object.values(ws.errors).filter(Boolean);
   const value = useMemo(() => ({ ...ws, go: onNavigate }), [ws, onNavigate]);
   const connectionDown = ws.status && (!ws.status.configured || (ws.auth && !ws.auth.ok));
+  const unitBrand = ws.selected?.name ? brandById(identifyBrand(ws.selected.name)) : null;
 
   return (
     <IFoodContext.Provider value={value}>
-      <section className="access-page ifo-page">
+      <section className="access-page ifo-page" style={brandThemeVars(unitBrand)}>
         <header className="access-hero">
           <div>
             <span className="eyebrow">GESTÃO iFOOD (API)</span>
