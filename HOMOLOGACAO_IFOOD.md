@@ -1,8 +1,10 @@
 # Homologação iFood — módulo Catalog (restaurantes) e critérios aplicáveis do Merchant
 
-Versão 2 · 02/12/2026 (v2: conferência por leitura posterior corrigida — seção 5) · branch `dev/login-individual-ifood-oficial` · somente Preview/desenvolvimento, **nunca produção**.
+Versão 5 · 03/12/2026 (v2: conferência por leitura posterior — seção 5 · v3: classificação da disponibilidade — 5-A · v4: pausar/reativar pela listagem — 5-B · v5: revisão final, concorrência, filtro de adicionais, responsividade, testes de navegador e **matriz consolidada — 4-A/4-B/5-C**) · branch `dev/login-individual-ifood-oficial` · somente Preview/desenvolvimento, **nunca produção**.
 
-Documentação oficial usada: [Catalog – homologação](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/homologation), [Catalog – endpoints](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints) e [categorias de homologação](https://developer.ifood.com.br/en-US/docs/getting-started/homologation/categories). Onde o guia e o OpenAPI oficial divergem, o código segue o **OpenAPI** (seção 8).
+Documentação oficial usada: [Catalog – homologação](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/homologation) (reconferida em 03/12/2026), [Catalog – endpoints](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints) e [categorias de homologação](https://developer.ifood.com.br/en-US/docs/getting-started/homologation/categories). Onde o guia e o OpenAPI oficial divergem, o código segue o **OpenAPI** (seção 8).
+
+**Atalhos:** o que falta fazer → seção 8 · o que você precisa executar à mão → `ROTEIRO_TESTES_MANUAIS_HOMOLOGACAO.md` · como rodar os testes de navegador → `tests/e2e/README.md`.
 
 ---
 
@@ -105,6 +107,52 @@ Legenda de evidência: **V** = vídeo com data/hora do computador visível · **
 
 ---
 
+## 4-A. Matriz consolidada (v5) — implementado × testado × validado de verdade × pendência
+
+Revisão de 03/12/2026 contra a página oficial de critérios (reconferida no mesmo dia). Ela traz **critérios que a matriz anterior não listava** — C-21 a C-26, abaixo.
+
+**Legenda.** *Testes automatizados:* **PY** = Python (iFood simulado, 756) · **JS** = interface (74) · **E2E** = navegador de verdade contra o backend real com iFood simulado (27). *Validação real* (loja de teste, iFood de verdade): ✔ feita · ◐ parcial · ✖ não feita. *Pendência:* **Nenhuma** · **Validação real** (código pronto e testado; falta rodar na loja de teste — ver os roteiros `T-`/`V-` em `ROTEIRO_TESTES_MANUAIS_HOMOLOGACAO.md`) · **Analista** (depende de confirmação do iFood) · **Implementar** (falta código).
+
+| ID | Implementado | Testes automatizados | Validação real | Pendência |
+|---|---|---|---|---|
+| C-01 OAuth2 e renovação de token | Sim | PY (renova 1× em 401 e repete a escrita) | ✔ (Preview) | Nenhuma |
+| C-02 `GET catalogs` | Sim | PY, E2E (seletor de loja/catálogo) | ✔ | Nenhuma |
+| C-03 listagem de categorias e itens + diagnóstico | Sim | PY, JS, E2E (categorias na ordem do iFood, vazias incluídas) | ✔ (4 categorias, 8 itens; painel × `/flat` reconciliado) | Nenhuma |
+| C-04/C-05 criar e atualizar categoria | Sim | PY, JS | ✖ | Validação real (`V-02`) |
+| C-06 item simples | Sim | PY, JS | ✖ | Validação real (`V-03`) |
+| C-07 item com ≥ 2 grupos de adicionais | Sim | PY (mín./máx., limites), JS | ✖ | Validação real (`V-04`) |
+| C-08 validações locais (título, descrição, preço, status, UUID) | Sim | PY, JS | n/a (não chama o iFood) | Gravar o vídeo (`V-10`) |
+| C-09 preço com propagação ≤ 2 s | Sim | PY (leitura posterior, janela de 2 s nunca ampliada), JS | ✖ | Validação real (`V-05`, `T-07`) |
+| C-10 pausar/reativar | Sim (formulários + botão na listagem) | PY (`test_ifood_availability_actions`, `test_ifood_verification`), JS, E2E (fluxo completo, 9 cenários) | ◐ (PATCH real HTTP 200 em 42 ms; a correção da reativação v4 só foi exercitada em simulação) | Validação real (`T-03`, `T-04`, `V-06`) |
+| C-11 preço/status por contexto (DEFAULT/WHITELABEL/INDOOR) | Sim | PY, JS, E2E (canal pausado × raiz) | ◐ (o catálogo de teste só tem `DEFAULT`) | Validação real (`V-07`); **Analista**: WHITELABEL/INDOOR só podem ser demonstrados se a loja tiver esses canais |
+| C-12 adicional: preço e status | Sim (PATCH + conferência + botão na listagem + filtro) | PY, JS, E2E (reativar adicional, filtro) | ✖ | Validação real (`T-06`, `V-06`) |
+| C-13 idiomas pt-BR/es-CO/en-US com preço próprio | Sim (um item por idioma, NFC/UTF-8) | PY, JS | ✖ | Validação real (`V-08`); **Analista**: confirmar que "um item por idioma" é o modelo esperado (o Catalog v2 não tem campo de idioma) |
+| C-14 lote, 100+ itens em ≤ 10 s | Sim (`PATCH /products/price\|status`, até 500 linhas, acompanhamento a cada 1 s) | PY (corpo, limites, polling, lote grande barrado) | ✖ | Validação real (`V-09`) — exige loja com 100+ produtos; **Analista**: o guia diz "`PATCH /items/price` … vários itens numa chamada", mas a página de endpoints define `/items/price` como **um** item e `/products/price` como lote — confirmar qual demonstrar |
+| C-15…C-19 cenários de erro (404, campos ausentes, preço inválido, JSON inválido, 409) | Sim | PY, JS | ✖ | Validação real (`V-10`) |
+| C-20 tratamento de erros, retry, timeout | Sim (409/404/422 tipados; retry só 5xx/429/timeout com backoff e `Retry-After`; 4xx nunca repete; orçamento 25 s) | PY | ✖ (401/429/500 reais não são provocáveis com segurança) | **Analista**: aceitar evidência por teste. O guia ilustra 4 tentativas (imediata, 1 s, 2 s, 4 s); o portal usa 3 — alinhamento opcional, não feito |
+| **C-21** disponibilidade **programada** (horários, dias da semana, datas especiais) | **Não** (só horário de funcionamento da **loja**, M-06) | — | ✖ | **Implementar** + **Analista** (contrato do campo `shifts` do item) — ver seção 8, item 1 |
+| **C-22** requisições **concorrentes** ("thread safety") | Sim (v5): trava por item/adicional no servidor — seção 5-C | PY (8), E2E (2 abas → 1 único PATCH) | ✖ (não vale provocar na loja real) | **Analista**: confirmar que a trava por processo basta; **Implementar** só se exigirem garantia entre instâncias |
+| **C-23** comportamento no limite de requisições (429) | Sim (respeita `Retry-After`, backoff, 4xx não repete) | PY | ✖ | **Analista** (evidência por teste) |
+| **C-24** timeout > 30 s | Sim (conexão 5 s, leitura 20 s, orçamento total 25 s) | PY | ✖ | Nenhuma |
+| **C-25** estrutura: grupos **aninhados** (grupo dentro de opção), tipos de dado | Parcial: grupo → opções; **não** há grupo dentro de opção | PY | ✖ | **Analista**: confirmar se a checklist se aplica ao cardápio da loja; **Implementar** só se exigirem |
+| **C-26** multi-catálogo, PIZZA, combos | Não (marcados "se aplicável") | — | — | **Analista** (não se aplicam a restaurante sem pizza/combo) |
+| M-01…M-07 (Merchant) | Sim | PY (401, 409, 429, 500 simulados) | ✖ | Validação real (`V-11`); 401/429/500 → **Analista** |
+
+### 4-B. Experiência operacional (pedido da revisão final)
+
+| Requisito | Implementado | Testes automatizados | Validação real | Pendência |
+|---|---|---|---|---|
+| Pausar/reativar pela listagem (selecionar unidade → localizar → agir → confirmar → ver resultado) | Sim (botão na linha, confirmação em português, cartão de resultado fixo no topo, linha atualizada) | PY, JS, E2E (9 cenários de fluxo) | ✖ | `T-03`, `T-04` |
+| Indicadores atualizados após a confirmação da API | Sim (relê o catálogo depois da escrita; botões continuam travados até a lista terminar de atualizar — "Atualizando a lista e os números a partir do iFood…") | JS, E2E (5→4, 2→3) | ✖ | `T-03`, `T-04` |
+| Cardápio × Disponibilidade coerentes | Sim (mesma leitura, mesma regra `classify_item`) | PY, E2E | ✖ | `T-02` |
+| Filtros: disponíveis, pausados, demais indisponibilidades | Sim (abas = linhas; categoria, tipo, motivo, "só com adicional indisponível"; "Motivo não informado pelo iFood") | JS, E2E | ✖ | `T-02` |
+| Adicionais | Sim (botão por adicional, filtro, grupo abre sozinho, nota "N adicionais indisponíveis") | PY, JS, E2E | ✖ | `T-06` |
+| Feedback, carregamento, erros | Sim (mensagem única por falha, sem UUID/HTTP à vista; "Tentar novamente"; respostas atrasadas de outra unidade são descartadas) | JS, E2E (falha 500, listagem que falha, corrida entre unidades) | ✖ | — |
+| Responsividade | Sim (≤ 700 px: linhas viram cartões, botões grandes; sem rolagem lateral em 1366/820/390 px) | E2E (3 tamanhos) | ✖ | `T-09` |
+| Interface operacional × técnica | Sim (UUID, payload, códigos e tentativas só em "Detalhes técnicos", recolhidos, para administração) | JS, E2E | ✖ | — |
+
+---
+
 ## 5. Conferência por leitura posterior — como interpretar (v2)
 
 O `HTTP 200` do `PATCH` só diz que o iFood **aceitou** a requisição. Para provar que a alteração valeu, o portal lê o item de volta (`GET items/{id}/flat`) a cada 0,4 s por até **2 s** (limite de homologação — **não é ampliado em nenhum caso**) e mostra cinco fatos, cada um na sua linha:
@@ -193,7 +241,30 @@ Testes: `tests/test_ifood_availability_actions.py` (44) e `tests/js/ifood-availa
 
 ---
 
+## 5-C. Revisão final de qualidade e experiência (v5)
+
+Nada do contrato com o iFood mudou: o PATCH mínimo, a janela de 2 s (nunca ampliada), a regra única de classificação e as cinco travas são os mesmos. O que mudou:
+
+| # | Problema encontrado | Correção | Prova |
+|---|---|---|---|
+| 1 | **Corrida entre unidades:** a resposta atrasada da unidade anterior sobrescrevia a lista da unidade escolhida depois (reproduzido com o código antigo) | A leitura mais recente vence; respostas de outra unidade são descartadas (listagem, diagnóstico e travas). Operação em andamento ao trocar de unidade: o resultado vai para as evidências, mas só aparece na unidade a que pertence | JS, E2E (2 cenários) |
+| 2 | Os botões voltavam a ficar ativos **antes** de a lista e os números serem relidos | Continuam travados até a releitura terminar ("Atualizando a lista e os números a partir do iFood…") | JS, E2E |
+| 3 | Mensagem de erro repetida e técnica (detalhe do iFood em dois lugares) | Uma mensagem em português por falha ("Não foi possível ler o catálogo desta unidade." + Tentar novamente); o detalhe fica só no aviso vermelho/administração | JS, E2E |
+| 4 | Adicional indisponível não aparecia na listagem principal | Filtro **Adicionais → só com adicional indisponível (N)**, nota "N adicionais indisponíveis" na linha, grupo abre sozinho, contagem em `viewCounts.optionsDown` | JS, E2E |
+| 5 | "Motivo não informado" aparecia como motivo técnico | Texto único "Motivo não informado pelo iFood" (nunca "pausa manual" presumida) | JS |
+| 6 | Celular: tabela com ~580 px, rolagem lateral, botão fora da tela | ≤ 700 px as linhas viram cartões (rótulo por campo, botões grandes); cartão de resultado fixo no topo; sem rolagem lateral em 390/820/1366 px | E2E |
+| 7 | **Concorrência:** duas pessoas reativando o mesmo item ao mesmo tempo geravam dois PATCH e duas conferências | Trava por item/adicional no servidor (`backend/ifood_api/concurrency.py`): a segunda requisição espera, relê o estado e responde "Nada a alterar" (`unchanged`; `technical.queued = true`). Itens diferentes **não** se bloqueiam; falha libera a trava. As escritas de preço/status dos formulários de homologação usam a mesma fila | PY (8), E2E (2 abas → 1 PATCH) |
+| 8 | Testes dependiam do ambiente: importar `backend.main`/`scripts/*` carrega o `.env` da máquina e as credenciais iFood reais passavam a valer dentro dos testes | `tests/conftest.py` remove `IFOOD_*` antes de cada teste | PY |
+
+**Limite honesto da trava (item 7):** ela vale **dentro de um processo**. Com várias instâncias do servidor (a Vercel pode escalar), duas requisições simultâneas podem cair em instâncias diferentes; o efeito prático é pequeno (o PATCH é idempotente e a conferência lê o estado real depois), mas **não é uma garantia distribuída**. Uma trava distribuída (banco/Redis) não foi feita — só faz sentido se o analista exigir (C-22).
+
+**Testes de navegador (`npm run test:e2e`):** abrem o portal num Chromium de verdade e exercitam a interface contra o backend real (roteadores, travas, conferência de 2 s, auditoria) com um iFood simulado em memória. Qualquer tentativa de usar a rede real derruba o teste, e todo caminho de escrita é conferido: só a loja de teste é tocada, nunca a outra. Veja `tests/e2e/README.md`.
+
+---
+
 ## 6. Roteiro de gravação dos vídeos (ordem sugerida)
+
+> Os passos detalhados, resultados esperados e evidências de cada vídeo (`V-01` … `V-11`) e dos testes operacionais (`T-01` … `T-09`) estão em `ROTEIRO_TESTES_MANUAIS_HOMOLOGACAO.md`. A lista abaixo é a ordem e o mapa para a seção 4.
 
 Mantenha o relógio do computador visível (o painel também exibe um). Um vídeo por cenário, como o iFood pede; baixe o JSON de evidências ao final de cada bloco.
 
@@ -227,24 +298,47 @@ Antes de gravar, confirme com o Matheus qual será a loja de teste e que a flag 
 | Interface (leitura) | `tests/js/ifood-official.test.mjs` | contagens/filtros com a mesma regra, rótulos (motivo não informado, não verificado), status geral × canal, adicionais, renderização do caso reportado |
 | Interface | `tests/js/ifood-homologation.test.mjs` | cabeçalho de confirmação só nas escritas, corpos e parsers (item, grupos, contextos, lote, horários, datas UTC), mensagens de erro, andamento do lote, evidências (horário do computador, sem segredo), render dos formulários (escrita travada sem permissão), diálogo de confirmação e diagnóstico |
 
-Resultado da última execução (03/12/2026): **747 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **70 testes JS** passando; `vite build` sem erros. Comandos:
+| Concorrência (v5) | `tests/test_ifood_concurrency.py` | trava por chave (serializa a mesma, não bloqueia outras, limpa e libera em falha), duas reativações simultâneas = 1 PATCH (`confirmed` + `unchanged`), ações opostas em ordem, itens diferentes em paralelo, escrita que falha libera a trava, formulários de status na mesma fila |
+| Interface (v5) | `tests/js/ifood-pages.test.mjs` (16) | filtro de adicionais, motivo não informado, rótulos `data-label`/nota de adicionais, cartão de resultado "atualizando"/fixo, mensagens de erro e "conectando" |
+| **Navegador (v5)** | `tests/e2e/ifood-portal.e2e.mjs` (27) | navegação e páginas de monitoramento preservadas; selecionar unidade → localizar → pausar/reativar → confirmar → números e listas atualizados (PATCH exato, auditoria); categoria pausada, restrição que persiste, HTTP 200 sem propagação, propagação lenta, falha 500; Cardápio × Disponibilidade e filtros; adicionais; corrida entre unidades; duas abas no mesmo item; operacional × técnico; 1366/820/390 px |
+| Isolamento do ambiente (v5) | `tests/conftest.py` | remove `IFOOD_*` antes de cada teste (nenhum teste enxerga credenciais reais) |
+
+Resultado da última execução (03/12/2026): **756 testes Python**, **74 testes JS** e **27 testes de navegador** passando; `vite build` sem erros. Comandos:
 
 ```
 python -m pytest -q
 npm run test:js
 npm run build
+npm install --no-save playwright-core   # só para o e2e
+npm run test:e2e
 ```
+
+Observação: em algumas máquinas o `pytest` falha em testes que gravam em `data/` quando a pasta temporária fica em outro disco (erro "Invalid cross-device link"); rode com `--basetemp` numa pasta do mesmo disco do projeto.
 
 Todos usam HTTP simulado: **nenhuma chamada real ao iFood é feita pelos testes**.
 
 ---
 
-## 8. Pontos para confirmar com o analista do iFood (e riscos conhecidos)
+## 8. Pendências reais, classificadas (revisão de 03/12/2026)
+
+**Precisa implementar (falta código):**
+
+1. **Disponibilidade programada do item (C-21).** O guia lista "Availability scheduling — regras por período (horários, dias da semana, datas especiais)" entre as capacidades de produção, **sem** o rótulo "se aplicável"; a página de erros cita "Availability by shift covers the current time". O portal só tem horário de funcionamento da **loja** (M-06); não existe agenda do **item** (campo `shifts` no `PUT /items`). Antes de implementar é preciso o contrato exato (formato dos turnos, se "datas especiais" existem no Catalog v2 e como o item volta no `GET /flat`): perguntar ao analista ou ler o OpenAPI do Catalog v2. É a **única funcionalidade de homologação ainda ausente**.
+
+**Depende só de validação real na loja de teste (código pronto e testado em simulação):** C-04 a C-07, C-09, C-10 (reativação v4 contra o iFood real), C-12, C-13, C-14, C-15 a C-19, M-01 a M-06. Roteiros `T-` e `V-`.
+
+**Depende de confirmação do analista (sem código a escrever agora):**
+
+2. Concorrência (C-22): basta a trava por processo? · grupos aninhados e tipos de dado (C-25) · multi-catálogo/PIZZA/combos (C-26) · idioma como "um item por idioma" (C-13) · evidência de 401/429/500 por teste (M-01, M-07, C-20, C-23) · quantidade de tentativas do retry (guia ilustra 4; portal usa 3) · qual endpoint demonstrar como "lote" (C-14, ponto 1 abaixo).
+
+**Pendências de organização (não bloqueiam a homologação):** migrar o cliente legado `backend/ifood_client.py` de `include_items` para `includeItems` (ponto 7); trava distribuída entre instâncias (só se exigida, seção 5-C); o teste do roteiro `T-09` em celular físico.
+
+### Detalhes e riscos conhecidos
 
 1. **`PATCH /items/price` e `/items/status`** estão marcados como *deprecated* no OpenAPI, mas são os citados nos critérios de homologação; foram usados como no critério. Se o analista rejeitar, o plano B já existe na tela: a aba **Lotes** altera preço/status de um único produto com `PATCH /products/price|status` (uma linha), sem nova programação.
-2. **Divergências guia × OpenAPI** (seguimos o OpenAPI): posição de `min`/`max` (no grupo de adicionais), caminho de categorias e formato do lote (`batchId` + `GET /batch/{id}` com `batchStatus`).
+2. **Divergências guia × OpenAPI** (seguimos o OpenAPI): posição de `min`/`max` (no grupo de adicionais), caminho de categorias e formato do lote (`batchId` + `GET /batch/{id}` com `batchStatus`). Na reconferência de 03/12/2026 a página de endpoints ainda exemplifica a listagem de categorias com `include_items=true`, enquanto a loja de teste só devolveu os itens com `includeItems=true` (seção 1) — mencionar ao analista, se perguntarem.
 3. **Não aplicável a restaurantes sem pizza/combos:** template `PIZZA` (categorias criadas com `DEFAULT`), combos e multi-catálogo. Se o iFood exigir algum desses para a loja, é um acréscimo isolado.
-4. **Não implementado (fora da lista pedida):** agenda de disponibilidade do **item** (`shifts` do item) e "concorrência" (duas escritas simultâneas). Confirmar se a categoria de homologação cobra esses pontos.
+4. **Agenda de disponibilidade do item (`shifts`): não implementada** — o guia a lista como critério (ver "Precisa implementar" acima). **Concorrência: implementada na v5** (trava por item no servidor, seção 5-C), com o limite de valer por processo.
 5. **100+ itens em ≤ 10 s (C-14):** exige que a loja de teste tenha 100 ou mais produtos; o portal **não cria produtos em massa** (fora do escopo). Se a loja tiver menos, demonstrar com o que existir e alinhar com o analista.
 6. **401/429/500 reais (M-01, M-07):** não há como provocá-los com segurança pela tela; a evidência é por teste automatizado e pelos logs. Confirmar se o iFood aceita.
 7. **Cliente legado `backend/ifood_client.py`** (usado pela extração/scripts antigos) ainda envia `include_items`. Foi mantido intacto para não mexer na fonte atual do dashboard; vale migrá-lo para `includeItems` numa tarefa à parte.
@@ -260,4 +354,4 @@ Escrita (exigem as 5 travas + `X-Portal-Confirm-Write`): `POST …/catalogs/{cat
 
 Diagnóstico de leitura: `GET /api/ifood/official/merchants/{id}/catalog/diagnostics`.
 
-Arquivos principais: `backend/ifood_api/{homologation,catalog_model,routes_write,audit}.py` · `src/pages/IFoodHomologation{Panel,Forms}.jsx` · `src/utils/ifood-homologation.js` · `backend/ifood_api/availability_ops.py` · páginas: `src/pages/ifood/IFood{Workspace,Menu,Availability,Store,Integrations,Homologation}*.jsx` · `src/components/ifood/{AvailabilityActions,AvailabilityTable,MenuByCategory}.jsx` · `src/utils/ifood-{availability,views,nav,oplog}.js`.
+Arquivos principais: `backend/ifood_api/{homologation,catalog_model,routes_write,audit,concurrency}.py` · `src/pages/IFoodHomologation{Panel,Forms}.jsx` · `src/utils/ifood-homologation.js` · `backend/ifood_api/availability_ops.py` · páginas: `src/pages/ifood/IFood{Workspace,Menu,Availability,Store,Integrations,Homologation}*.jsx` · `src/components/ifood/{AvailabilityActions,AvailabilityTable,MenuByCategory}.jsx` · `src/utils/ifood-{availability,views,nav,oplog}.js`.
