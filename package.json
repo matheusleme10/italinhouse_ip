@@ -12,7 +12,8 @@
     "validate:data": "node scripts/validar_dados.mjs",
     "validate:forneria": "node scripts/validar_forneria.mjs",
     "validate:filters": "node scripts/validar_filtros.mjs",
-    "test:js": "node --test \"tests/js/*.test.mjs\""
+    "test:js": "node --test \"tests/js/*.test.mjs\"",
+    "test:e2e": "node --test --test-timeout=600000 tests/e2e/ifood-portal.e2e.mjs"
   },
   "dependencies": {
     "@vercel/blob": "^2.6.1",
