@@ -227,7 +227,7 @@ Antes de gravar, confirme com o Matheus qual será a loja de teste e que a flag 
 | Interface (leitura) | `tests/js/ifood-official.test.mjs` | contagens/filtros com a mesma regra, rótulos (motivo não informado, não verificado), status geral × canal, adicionais, renderização do caso reportado |
 | Interface | `tests/js/ifood-homologation.test.mjs` | cabeçalho de confirmação só nas escritas, corpos e parsers (item, grupos, contextos, lote, horários, datas UTC), mensagens de erro, andamento do lote, evidências (horário do computador, sem segredo), render dos formulários (escrita travada sem permissão), diálogo de confirmação e diagnóstico |
 
-Resultado da última execução (03/12/2026): **747 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **62 testes JS** passando; `vite build` sem erros. Comandos:
+Resultado da última execução (03/12/2026): **747 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **70 testes JS** passando; `vite build` sem erros. Comandos:
 
 ```
 python -m pytest -q

@@ -1,6 +1,27 @@
-# Evolução do Portal de Itens Pausados — navegação, temas e configuração
+# Evolução do Portal de Itens Pausados — diagnóstico, navegação, temas e configuração
 
-Branch `dev/login-individual-ifood-oficial`. Nada aqui altera o PostgreSQL, a `main`, a produção ou o login (o login individual segue desativado pela sua feature flag). Os indicadores históricos, as fórmulas e as páginas de monitoramento não foram tocados.
+Branch `dev/login-individual-ifood-oficial`. Nada aqui altera o PostgreSQL, a `main`, a produção ou o login (o login individual segue desativado pela sua feature flag). Os indicadores históricos, as fórmulas e as páginas de monitoramento não foram tocados. Planejamento de perfis: `PLANEJAMENTO_PERFIS_ACESSO.md`. Homologação iFood: `HOMOLOGACAO_IFOOD.md`.
+
+## 0. Diagnóstico inicial (antes das alterações)
+
+O `App.jsx` controla a navegação por estado (`tab`), com um menu lateral plano (`ADMIN_TABS`/`FRANCHISE_TABS`) e páginas carregadas sob demanda. Dados de monitoramento vêm do PostgreSQL (coleta → GitHub Actions → armazenamento privado → dashboard); a API oficial do iFood só era usada na aba "API iFood".
+
+| Aba (id) | Página | Observação do diagnóstico |
+|---|---|---|
+| Geral da Rede (`network`) | NetworkPage | Dashboard do administrador (indicadores atuais) |
+| Franquias (`franch`) | FranchPage | Comparativo por franquia |
+| Itens (`items`) | ItemsOverviewPage / FranchiseCatalogPage | Itens pausados; dias pausados e ativos |
+| Categorias (`cats`) | CatPage | Disponibilidade/indisponibilidade por categoria |
+| Ranking (`rank`) | RankPage | Ranking das unidades |
+| Forneria (`forneria`) | ForneriaPage | Dados próprios da Forneria |
+| Potencial (`revenue`) | PotentialPageV2 | Regras de cálculo próprias |
+| Central de Alertas (`alerts`) | AlertsPage / FranchiseAlertsPage | Alertas e regras de ocultação |
+| Gestão (`access`) | ManagementPage | E-mails com acesso e logs de acesso |
+| Avisos (`notify`) | AutomatedNotificationPage | Avisos automáticos |
+| Atualizar Dados (`update`) | AdminPage | Carga/sincronização atuais |
+| API iFood (`ifood`) | IFoodOfficialPage | **Tela única** com conexão, catálogo, disponibilidade, homologação e forms; UUIDs e JSON à vista; reativar só pelo formulário (UUID + payload) |
+
+Problemas encontrados na área iFood: (1) a reativação pelo formulário enviava só o status da raiz e deixava o modificador do canal DEFAULT indisponível, mas o resultado aparecia como "confirmado"; (2) restrições (categoria pausada, `unsellableItems`) nunca eram informadas; (3) tudo concentrado em uma tela, com detalhes técnicos misturados à operação. Correções: `HOMOLOGACAO_IFOOD.md` seção 5-B e seção 3.
 
 ## 1. Menu lateral agrupado (administrador)
 
