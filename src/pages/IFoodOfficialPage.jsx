@@ -4,6 +4,9 @@ import {
   formatPrice, ifoodApi, optionState, reasonsSourceLabel, statusLine, summarizeReasons,
 } from '../utils/ifood-official.js';
 import { IFoodHomologationPanel } from './IFoodHomologationPanel.jsx';
+import { ActionConfirm, ActionResultCard, RowAction, useAvailabilityActions } from '../components/ifood/AvailabilityActions.jsx';
+import { canActOnOption, targetFromItem, targetFromOption } from '../utils/ifood-availability.js';
+import { homologationApi } from '../utils/ifood-homologation.js';
 
 const MODE_LABEL = { read_only: 'somente leitura', homologation: 'homologação (escrita só na loja de teste)' };
 
@@ -156,11 +159,12 @@ export function ReasonsSummary({ snapshot }) {
   );
 }
 
-export function ItemsTable({ items }) {
+// `actions` (opcional) liga os botões Pausar/Reativar por linha; sem ele a tabela é somente leitura.
+export function ItemsTable({ items, actions = null, scope = 'all' }) {
   if (!items.length) return <div className="access-empty">Nenhum item para este filtro.</div>;
   return (
     <div className="access-table-wrap"><table className="access-table ifo-items">
-      <thead><tr><th>Item</th><th>Categoria</th><th>Preço</th><th>Situação</th><th>Motivos (código do iFood)</th></tr></thead>
+      <thead><tr><th>Item</th><th>Categoria</th><th>Preço</th><th>Situação</th><th>Motivos (código do iFood)</th>{actions && <th>Ação</th>}</tr></thead>
       <tbody>{items.map((item) => (
         <tr key={item.id || item.productId}>
           <td><strong>{item.name || `Produto ${item.productId || '—'}`}</strong>
@@ -174,6 +178,7 @@ export function ItemsTable({ items }) {
                       return (
                         <li key={option.id || option.productId} className={option.available === false ? 'ifo-opt-paused' : ''}>
                           {option.name || `Produto ${option.productId || '—'}`} · {formatPrice(option.price)} · {option.status || '—'} · <span className={`ifo-badge ifo-${state.tone}`}>{state.label}</span>
+                          {actions && canActOnOption(option) && option.id && item.id && <RowAction compact actions={actions} target={targetFromOption(item, group, option, { scope })} />}
                         </li>
                       );
                     })}</ul>
@@ -189,6 +194,7 @@ export function ItemsTable({ items }) {
           <td>{item.reasons?.length ? item.reasons.map((r) => (
             <div key={r.code} className="ifo-reason"><code>{r.code}</code> <small>{r.label}{r.known === false ? ' (não catalogado)' : ''}{r.source === 'status' ? ' · estado do iFood, sem código de motivo' : ''}</small></div>
           )) : <small>{item.availability === 'unknown' ? 'sem status nem restrição na leitura' : '—'}</small>}</td>
+          {actions && <td>{item.id ? <RowAction actions={actions} target={targetFromItem(item, { scope })} /> : <small>sem ID</small>}</td>}
         </tr>
       ))}</tbody>
     </table></div>
@@ -260,6 +266,18 @@ export function IFoodOfficialPage() {
     setBusyKey('diagnose', false);
   }, [merchantId, catalogId]);
 
+  // Travas de escrita (só informativo: o servidor revalida tudo a cada operação). Sem escrita liberada, os botões ficam desabilitados.
+  const [guard, setGuard] = useState(null);
+  useEffect(() => {
+    if (!merchantId) return undefined;
+    let alive = true;
+    setGuard(null);
+    homologationApi.status(merchantId).then((r) => { if (alive) setGuard(r.ok ? r.data : null); });
+    return () => { alive = false; };
+  }, [merchantId]);
+  const [scope, setScope] = useState('all');
+  const actions = useAvailabilityActions({ merchantId, catalogId, canWrite: guard?.canWrite, reload: () => loadCatalog(catalogId, false) });
+
   const selected = useMemo(() => (merchants || []).find((m) => m.id === merchantId) || null, [merchants, merchantId]);
   const visible = useMemo(() => filterItems(snapshot?.items || [], { kind, query }), [snapshot, kind, query]);
   const anyError = Object.values(errors).filter(Boolean);
@@ -316,11 +334,14 @@ export function IFoodOfficialPage() {
           <ReasonsSummary snapshot={snapshot} />
           <section className="access-table-card ifo-block">
             <header className="access-section-heading"><div><h2>Produtos e adicionais</h2><p>{visible.length} de {snapshot.items.length} item(ns)</p></div></header>
+            {guard && !guard.canWrite && <p className="ifo-muted">Pausar e reativar estão bloqueados neste ambiente: {guard.blockers?.[0] || 'escritas não liberadas'}</p>}
+            <ActionResultCard actions={actions} />
             <div className="av2-tabs ifo-filters" role="tablist" aria-label="Filtro por situação">
               {KIND_FILTERS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={kind === id} className={kind === id ? 'active' : ''} onClick={() => setKind(id)}>{label}</button>)}
             </div>
             <div className="access-toolbar"><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Pesquisar item, categoria ou código de motivo…" aria-label="Pesquisar" /></div>
-            <ItemsTable items={visible} />
+            <ItemsTable items={visible} actions={actions} scope={scope} />
+            <ActionConfirm actions={actions} merchantName={selected?.name} snapshot={snapshot} scope={scope} onScope={setScope} />
           </section>
         </>
       )}

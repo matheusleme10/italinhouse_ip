@@ -415,6 +415,32 @@ def option_status_body(option_id: str, data: Any) -> dict:
     return body
 
 
+_HINT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def availability_request(kind: str, entity_id: str, data: Any) -> dict:
+    """Pedido de pausar/reativar pela listagem: `{action: pause|reactivate, scope: all|<canal>, itemId?, catalogId?}`.
+
+    O corpo do PATCH NÃO vem da tela: o servidor o monta a partir do estado real do item (`availability_ops.plan`). `itemId`
+    (dono do adicional) é obrigatório para adicionais, que só podem ser lidos através do item."""
+    p = Problems()
+    d = as_dict(data, p)
+    if kind not in ("item", "option"):
+        p.add("kind", "Use item ou option.")
+    entity = uuid_field(entity_id, "id", p)
+    action = str(d.get("action") or "").strip().lower()
+    if action not in ("pause", "reactivate"):
+        p.add("action", "Use pause (pausar) ou reactivate (reativar).")
+    raw_scope = str(d.get("scope") or "all").strip()
+    scope = "all" if raw_scope.lower() == "all" else context(raw_scope, "scope", p)
+    owner = uuid_field(d.get("itemId"), "itemId", p, required=(kind == "option"))
+    catalog = str(d.get("catalogId") or "").strip()
+    if catalog and not _HINT_ID.fullmatch(catalog):
+        p.add("catalogId", "Identificador de catálogo inválido.")
+    p.raise_if_any()
+    return {"kind": kind, "id": entity, "action": action, "scope": scope, "itemId": owner or None, "catalogId": catalog or None}
+
+
 def batch_body(data: Any, *, kind: str) -> tuple[list[dict], dict]:
     """`PATCH /products/price|status` (assíncrono, devolve batchId). `kind` = "price" | "status".
     Cada entrada identifica o produto por `productId` (UUID v4) ou `externalCode`."""

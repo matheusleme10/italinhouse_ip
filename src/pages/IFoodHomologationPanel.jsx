@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { oplog } from '../utils/ifood-oplog.js';
 import {
   VERDICT_LABEL, buildEvidenceDocument, describeWriteError, evidenceFileName, formatStamp, homologationApi, knownFromResult, makeLogEntry, mergeKnown,
 } from '../utils/ifood-homologation.js';
@@ -137,7 +138,7 @@ export function IFoodHomologationPanel({ merchantId, merchantName, catalogs, cat
   const [guardError, setGuardError] = useState('');
   const [tab, setTab] = useState('estado');
   const [visited, setVisited] = useState(() => new Set(['estado']));
-  const [log, setLog] = useState([]);
+  const log = useSyncExternalStore(oplog.subscribe, oplog.list);          // compartilhado com a tela de Disponibilidade
   const [results, setResults] = useState({});
   const [pending, setPending] = useState(null);
   const [running, setRunning] = useState('');
@@ -151,9 +152,7 @@ export function IFoodHomologationPanel({ merchantId, merchantName, catalogs, cat
   useEffect(() => { setGuard(null); setResults({}); setKnown({ categories: [], items: [] }); loadGuard(); }, [loadGuard]);
 
   const record = useCallback((title, result, preview) => {
-    const entry = makeLogEntry({ title, result, preview });
-    setLog((previous) => [entry, ...previous].slice(0, 300));
-    return entry;
+    return oplog.add(makeLogEntry({ title, result, preview }));
   }, []);
   const ask = useCallback((spec) => setPending(spec), []);
 
@@ -198,7 +197,7 @@ export function IFoodHomologationPanel({ merchantId, merchantName, catalogs, cat
     lotes: <BatchTab ctx={ctx} />,
     erros: <ErrorsTab ctx={ctx} />,
     merchant: <MerchantTab ctx={ctx} />,
-    registro: <LogTab log={log} onClear={() => setLog([])} onDownload={download} />,
+    registro: <LogTab log={log} onClear={() => oplog.clear()} onDownload={download} />,
   };
 
   return (

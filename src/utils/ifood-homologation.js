@@ -42,6 +42,8 @@ export const homologationApi = {
   itemStatus: (m, itemId, body) => write('PATCH', m, `/items/${enc(itemId)}/status`, body),
   optionPrice: (m, optionId, body) => write('PATCH', m, `/options/${enc(optionId)}/price`, body),
   optionStatus: (m, optionId, body) => write('PATCH', m, `/options/${enc(optionId)}/status`, body),
+  // Pausar/reativar pela listagem: o servidor monta o PATCH a partir do estado real do item (nada de UUID/payload na tela).
+  changeAvailability: (m, kind, id, body) => write('POST', m, `/availability/${enc(kind)}/${enc(id)}`, body),
   batchUpdate: (m, kind, body) => write('POST', m, `/batch/${enc(kind)}`, body),
   scenario: (m, name, body) => write('POST', m, `/error-scenarios/${enc(name)}`, body),
   createInterruption: (m, body) => write('POST', m, '/interruptions', body),

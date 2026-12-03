@@ -954,6 +954,8 @@ WRITE_ROUTES = [
     ("PATCH", f"{M}/items/{ITEM}/status", {"status": "UNAVAILABLE"}),
     ("PATCH", f"{M}/options/{OPTION}/price", {"price": 1}),
     ("PATCH", f"{M}/options/{OPTION}/status", {"status": "UNAVAILABLE"}),
+    ("POST", f"{M}/availability/item/{ITEM}", {"action": "reactivate", "scope": "all"}),
+    ("POST", f"{M}/availability/option/{OPTION}", {"action": "pause", "scope": "all", "itemId": ITEM}),
     ("POST", f"{M}/batch/price", {"entries": [{"externalCode": "SKU-1", "price": 5}]}),
     ("POST", f"{M}/error-scenarios/invalid_json", {"categoryId": CATEGORY}),
     ("POST", f"{M}/interruptions", {"description": "Pausa", "start": "2030-01-01T10:00:00Z", "end": "2030-01-01T12:00:00Z"}),

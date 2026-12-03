@@ -131,6 +131,12 @@ def build_write_router(require_admin: Callable[[Request], None], *, actor_of: Ca
         svc, ctx = guard(request, response)
         return await _run(svc.set_option_status(ctx, merchant_id, option_id, await _read_json(request)))
 
+    @router.post("/merchants/{merchant_id}/availability/{kind}/{entity_id}")
+    async def change_availability(merchant_id: str, kind: str, entity_id: str, request: Request, response: Response) -> dict:
+        """Pausar/reativar pela listagem (corpo: `{action, scope, itemId?, catalogId?}`); o PATCH é montado no servidor."""
+        svc, ctx = guard(request, response)
+        return await _run(svc.change_availability(ctx, merchant_id, kind, entity_id, await _read_json(request)))
+
     @router.post("/merchants/{merchant_id}/batch/{kind}")
     async def batch_update(merchant_id: str, kind: str, request: Request, response: Response) -> dict:
         svc, ctx = guard(request, response)

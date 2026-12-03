@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
 from .. import hosting
+from . import availability_ops as ops
 from . import catalog_model as model
 from . import propagation as prop
 from .api import ApiResult, IFoodApi
@@ -349,6 +350,75 @@ class Homologation:
     @staticmethod
     def _find_option(flat: dict, option_id: str) -> dict | None:
         return next((o for o in flat.get("options") or [] if isinstance(o, dict) and str(o.get("id")).lower() == str(option_id).lower()), None)
+
+    async def change_availability(self, ctx: WriteContext, merchant_id: str, kind: str, entity_id: str, data: Any) -> dict:
+        """Pausar/reativar com um clique (item ou adicional), por canal, SEM o usuário informar UUID nem montar payload.
+
+        Mesmas travas, auditoria e conferência de 2 s da homologação. O corpo do PATCH é montado a partir do estado REAL do item
+        (`availability_ops.plan`): reativar também reativa o modificador do canal que segue UNAVAILABLE. Depois o catálogo é relido
+        e o desfecho só é "confirmed" quando o item está de fato no estado pedido; restrições que continuam (categoria pausada,
+        `unsellableItems`, grupo de complementos) saem em `remaining`. O HTTP 200 do PATCH nunca basta."""
+        action_name = f"{kind}.availability" if kind in ("item", "option") else "availability"
+        mid, req = self._prepare(ctx, action_name, merchant_id, lambda _m: model.availability_request(kind, entity_id, data))
+        owner = req["id"] if kind == "item" else req["itemId"]
+
+        # Leituras (não são escritas): canais do catálogo e o estado real do item/adicional, ANTES do PATCH.
+        try:
+            found = prop.catalog_contexts(await self.reader.list_catalogs(mid), req["catalogId"])
+        except IFoodError:
+            found = {"known": False, "contexts": []}
+        contexts = found["contexts"] if found["known"] else None
+        flat = await self.get_item(mid, owner)
+        entity = (flat.get("item") if kind == "item" else self._find_option(flat, req["id"])) if isinstance(flat, dict) else None
+        if not isinstance(entity, dict):
+            raise IFoodError("not_found", "O item não foi encontrado no iFood." if kind == "item" else "O adicional não foi encontrado neste item.")
+        if req["scope"] != ops.ALL and contexts and req["scope"] not in contexts:
+            raise IFoodError("validation", f"O catálogo não tem o canal {req['scope']} (canais: {', '.join(contexts)}).",
+                             fields={"scope": f"Canais do catálogo: {', '.join(contexts)}."})
+        plan = ops.plan(entity, action=req["action"], scope=req["scope"], contexts=contexts)
+
+        wrote, operation, verification, sent = False, None, None, None
+        if not plan["noop"]:
+            builder = model.item_status_body if kind == "item" else model.option_status_body
+            body = builder(req["id"], ops.request_data(plan))
+            endpoint = "items/status" if kind == "item" else "options/status"
+            picker = (lambda flat_: flat_.get("item")) if kind == "item" else (lambda flat_: self._find_option(flat_, req["id"]))
+            out = await self._patch_and_verify(ctx, mid, action_name, endpoint, body, field="status", item_id=owner, pick=picker,
+                                               hints={"catalogId": req["catalogId"], "itemId": owner}, by_context="statusByCatalog")
+            wrote, operation, verification, sent = True, out["operation"], out["verification"], out["sent"]
+
+        # Releitura do catálogo (a escrita já invalidou o cache): é ela que diz se o item voltou a aparecer como disponível.
+        settled, found_entry, problem, name = None, None, None, None
+        try:
+            snapshot = await self.reader.catalog_snapshot(mid, catalog_id=req["catalogId"], refresh=True)
+            found_entry = ops.find_in_snapshot(snapshot, kind, req["id"], owner)
+            primary = (snapshot.get("catalog") or {}).get("statusContext") or "DEFAULT"
+            if found_entry is None:
+                problem = "listing"
+            elif kind == "item":
+                settled, name = ops.settle_item(found_entry, plan, primary=primary), found_entry.get("name")
+            else:
+                settled, name = ops.settle_option(found_entry, plan, primary=primary), found_entry.get("name")
+        except IFoodError:
+            problem = "listing"
+        if wrote and (verification or {}).get("confirmed") is None:
+            problem = "verification"
+
+        outcome = ops.decide(wrote=wrote, verification=verification, settled=settled)
+        propagation = ops.propagation_summary(verification)
+        remaining = settled["remaining"] if settled else []
+        return {
+            "kind": kind, "id": req["id"], "itemId": owner, "name": name, "action": req["action"], "scope": plan["scope"],
+            "scopeContexts": plan["scopeContexts"], "outcome": outcome, "ok": outcome in ops.SUCCESS,
+            "tone": ops.tone_for(outcome, propagation), "wrote": wrote,
+            "message": ops.message_for(outcome, kind=kind, name=name, plan_=plan, remaining=remaining, propagation=propagation, problem=problem),
+            "before": {"rootStatus": plan["before"]["root"], "contexts": {c: v["status"] for c, v in plan["before"]["contexts"].items()}},
+            "after": settled["view"] if settled else None, "remaining": remaining, "propagation": propagation,
+            # Detalhes técnicos (UUIDs, corpo enviado, tentativas de leitura): a tela os recolhe e só os administradores os veem.
+            "technical": {"plan": {k: plan[k] for k in ("target", "scope", "scopeContexts", "root", "byContext", "noop")},
+                          "sent": sent, "operation": operation, "verification": verification,
+                          "contextsKnown": found["known"], "catalogContexts": contexts},
+        }
 
     async def _patch_and_verify(self, ctx: WriteContext, mid: str, action: str, endpoint: str, body: dict, *, field: str, item_id: str | None,
                                 pick: Callable[[dict], Any], hints: dict, by_context: str) -> dict:

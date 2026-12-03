@@ -155,6 +155,32 @@ Testes de regressão com os formatos reais: `tests/test_ifood_availability_rule.
 
 ---
 
+## 5-B. Pausar e reativar pela listagem — "reativei, mas o item não voltou para Disponíveis" (v4)
+
+**Causa raiz (confirmada no código e reproduzida em teste):**
+
+1. A reativação feita pela tela de homologação (**Reativar (geral)**) enviava só o `status` da **raiz** (`{itemId, status: AVAILABLE, statusByCatalog: []}`). O `contextModifier` do canal `DEFAULT` não era tocado e seguia `UNAVAILABLE`. Pela regra de herança do iFood o status efetivo do canal é o do modificador, então o item continuava indisponível para o cliente — e o portal (corretamente, desde a v3) o mantinha fora de "Disponíveis".
+2. O aviso existia (`notes` da conferência: "o contexto DEFAULT mantém status próprio…"), mas o resultado mostrava **confirmado** porque só a raiz era conferida. O usuário via "sucesso" e a listagem discordava.
+3. Mesmo com o status do item correto, o item segue fora de "Disponíveis" quando a **categoria** está pausada (`CATEGORY_PAUSED`), quando o `unsellableItems` ainda lista uma restrição (`ITEM_PAUSED`, atraso do iFood) ou quando o **grupo** do adicional está pausado — e nada disso era dito ao operador.
+4. O operador precisava informar UUID e montar contextos à mão para pausar/reativar.
+
+**Correção (`Homologation.change_availability` + `backend/ifood_api/availability_ops.py`):** `POST /api/ifood/official/homologation/merchants/{id}/availability/{item|option}/{id}` com `{action: pause|reactivate, scope: all|<canal>, itemId?, catalogId?}`.
+
+| Passo | O que o servidor faz |
+|---|---|
+| 1. Travas | As mesmas da homologação, nesta ordem: administrador → estágio Preview/desenvolvimento → `IFOOD_WRITES_ENABLED` → `IFOOD_TEST_MERCHANT_ID` → cabeçalho `X-Portal-Confirm-Write`. Negações são auditadas. |
+| 2. Leitura prévia | Canais do catálogo (`GET catalogs`) e o estado real do item/adicional (`GET items/{id}/flat`). Não é escrita. |
+| 3. Plano mínimo | `scope: all` → raiz (se diferente do alvo) **e** todo canal com modificador diferente do alvo. `scope: <canal>` → só esse canal (a raiz fica). Catálogo de um canal só: "este canal" = "tudo". Modificadores de canais que o catálogo não tem são ignorados. Se já está no estado pedido, **nada é enviado** (`outcome: unchanged`). |
+| 4. PATCH + conferência | `PATCH items|options/status` e a conferência por leitura posterior **de 2 s, sem ampliar** (mesmo `_verify` da homologação: aceita · confirmada · tempo de propagação · limite · canais). Auditoria `item.availability` / `option.availability`. |
+| 5. Releitura | O cache da loja é invalidado pela escrita e o catálogo é relido (`refresh=True`); o item é classificado pela **mesma regra única** da listagem e dos indicadores. A listagem seguinte (mesmo catálogo) já vem desse resultado. |
+| 6. Desfecho | `confirmed` (confirmado e no estado pedido) · `unchanged` (já estava) · `blocked` (o iFood aceitou, mas o item **continua** indisponível: `remaining` traz código e motivo — categoria pausada, restrição, grupo pausado) · `not_confirmed` (a leitura posterior não confirmou em 2 s) · `unverified` (não foi possível ler o item ou reler o catálogo). Só `confirmed`/`unchanged` são sucesso; **HTTP 200 nunca basta**. Confirmação fora de 2 s continua `confirmed`, mas sinalizada ("fora do limite"). |
+
+**Tela (aba API iFood → Produtos e adicionais):** botão **Pausar/Reativar** por linha e por adicional, confirmação em português (nome, categoria, situação, canal quando há mais de um), cartão de resultado com o motivo que continua e a conferência. UUID, corpo enviado, tentativas de leitura e ID de auditoria ficam em **Detalhes técnicos (administração)**, recolhidos. Cada operação entra no registro de evidências (aba Homologação → Registro e evidências) com o ID de auditoria e a conferência. Os formulários antigos (Preço e disponibilidade) continuam intactos para os vídeos de homologação.
+
+Testes: `tests/test_ifood_availability_actions.py` (44) e `tests/js/ifood-availability.test.mjs` (14).
+
+---
+
 ## 6. Roteiro de gravação dos vídeos (ordem sugerida)
 
 Mantenha o relógio do computador visível (o painel também exibe um). Um vídeo por cenário, como o iFood pede; baixe o JSON de evidências ao final de cada bloco.
@@ -183,10 +209,12 @@ Antes de gravar, confirme com o Matheus qual será a loja de teste e que a flag 
 | Backend de escrita (≈ 250 testes) | `tests/test_ifood_catalog_homologation.py` | travas na ordem, bloqueio antes de qualquer rede, validação (título/descrição/preço/status/UUID/limites), corpos do contrato, categoria/item/grupos/contextos/idiomas/lote/Merchant, verificação ≤ 2 s e relato quando passa disso, cenários de erro, retry/backoff/`Retry-After`/timeout/renovação de token, auditoria (inclui falha de armazenamento), nenhuma credencial em erro/auditoria/log, **só a loja de teste chega ao iFood**, rotas (admin, produção bloqueada, flag, confirmação) |
 | Conferência por leitura posterior (v2, formato real da API) | `tests/test_ifood_verification.py` | caso reportado (raiz + 3 contextos, catálogo só com DEFAULT), herança da raiz, preço/reativação/adicionais, 1822 ms ≠ "fora do limite", propagação dentro/fora/nunca, leitura de diagnóstico, registro de cada leitura e auditoria sem credenciais, travas preservadas, módulo `propagation.py` |
 | Painel de disponibilidade (v3, formato real) | `tests/test_ifood_availability_rule.py` | caso reportado (UNAVAILABLE na raiz/DEFAULT fora de `unsellableItems`), raiz reativada com DEFAULT pausado, herança de contexto, categoria só com restrições, motivo desconhecido ≠ pausa manual, sem status = não verificado, IDs por item/produto/pizza e desencontros, adicionais (opção, grupo, sem status), indicadores = filtros = listagem, confirmação por categoria, invalidação do cache após escrita |
+| Pausar/reativar pela listagem (v4) | `tests/test_ifood_availability_actions.py` | causa raiz (reativação só pela raiz deixa o canal pausado), PATCH mínimo por canal (raiz + modificador, só raiz, só canal), nada enviado se já está no estado, categoria pausada / `ITEM_PAUSED` remanescente = `blocked` com o motivo, HTTP 200 sem confirmação = `not_confirmed`, propagação dentro/fora de 2 s, releitura que falha = `unverified`, adicionais (grupo pausado), todas as travas e validações sem tocar o iFood, auditoria sem segredo, rotas (admin, produção, confirmação) |
+| Interface (pausar/reativar) | `tests/js/ifood-availability.test.mjs` | pedido sem UUID/payload, ação do botão, canais, POST com cabeçalho de confirmação, desfecho (200 com restrição ≠ sucesso), erros claros, registro de evidências compartilhado, render (botões desabilitados sem escrita, adicional sem status, cartão com detalhes técnicos recolhidos/ocultáveis, confirmação sem UUID) |
 | Interface (leitura) | `tests/js/ifood-official.test.mjs` | contagens/filtros com a mesma regra, rótulos (motivo não informado, não verificado), status geral × canal, adicionais, renderização do caso reportado |
 | Interface | `tests/js/ifood-homologation.test.mjs` | cabeçalho de confirmação só nas escritas, corpos e parsers (item, grupos, contextos, lote, horários, datas UTC), mensagens de erro, andamento do lote, evidências (horário do computador, sem segredo), render dos formulários (escrita travada sem permissão), diálogo de confirmação e diagnóstico |
 
-Resultado da última execução (03/12/2026): **701 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **36 testes JS** passando; `vite build` sem erros. Comandos:
+Resultado da última execução (03/12/2026): **747 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **50 testes JS** passando; `vite build` sem erros. Comandos:
 
 ```
 python -m pytest -q
@@ -215,7 +243,7 @@ Todos usam HTTP simulado: **nenhuma chamada real ao iFood é feita pelos testes*
 
 Leitura: `GET /api/ifood/official/homologation/status` · `/audit` · `/merchants/{id}/items/{itemId}` · `/merchants/{id}/batch/{batchId}` · `/merchants/{id}/interruptions` · `/merchants/{id}/opening-hours`.
 
-Escrita (exigem as 5 travas + `X-Portal-Confirm-Write`): `POST …/catalogs/{catalogId}/categories` · `PATCH …/catalogs/{catalogId}/categories/{categoryId}` · `PUT …/items` · `POST …/items/languages` · `PATCH …/items/{itemId}/price|status` · `PATCH …/options/{optionId}/price|status` · `POST …/batch/{price|status}` · `POST …/error-scenarios/{nome}` · `POST …/interruptions` · `DELETE …/interruptions/{id}` · `PUT …/opening-hours` (prefixo `/api/ifood/official/homologation/merchants/{merchantId}`).
+Escrita (exigem as 5 travas + `X-Portal-Confirm-Write`): `POST …/catalogs/{catalogId}/categories` · `PATCH …/catalogs/{catalogId}/categories/{categoryId}` · `PUT …/items` · `POST …/items/languages` · `PATCH …/items/{itemId}/price|status` · `PATCH …/options/{optionId}/price|status` · `POST …/availability/{item|option}/{id}` (pausar/reativar pela listagem) · `POST …/batch/{price|status}` · `POST …/error-scenarios/{nome}` · `POST …/interruptions` · `DELETE …/interruptions/{id}` · `PUT …/opening-hours` (prefixo `/api/ifood/official/homologation/merchants/{merchantId}`).
 
 Diagnóstico de leitura: `GET /api/ifood/official/merchants/{id}/catalog/diagnostics`.
 

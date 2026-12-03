@@ -79,3 +79,13 @@ textarea.ifo-input{resize:vertical;min-height:60px}
 .ifo-vrow-ok{border-left-color:#12b76a}.ifo-vrow-warn{border-left-color:#f79009}.ifo-vrow-bad{border-left-color:#f04438}
 @media(max-width:600px){.ifo-vrow{grid-template-columns:1fr}}
 [data-theme="dark"] .ifo-vrow{background:rgba(255,255,255,.04)}[data-theme="dark"] .ifo-vrow dt{color:var(--ih-text,#f3f4f6)}
+
+/* ---- Pausar/reativar pela listagem (um clique) ---- */
+.ifo-act{display:inline-flex;flex-direction:column;align-items:flex-start;gap:4px}
+.ifo-act-compact{display:inline-flex;flex-direction:row;align-items:center;gap:8px;margin-left:8px}
+.ifo-act-btn{min-height:32px;padding:0 12px;font-size:12px}
+.ifo-act-compact .ifo-act-btn{min-height:26px;padding:0 9px;font-size:11px}
+.ifo-act-result{max-width:190px;font-size:11px;font-weight:800;line-height:1.3}
+.ifo-act-ok{color:#047857}.ifo-act-warn{color:#92400e}.ifo-act-bad{color:#b42318}
+.ifo-result header .ifo-link{margin-left:auto}
+[data-theme="dark"] .ifo-act-ok{color:#6ee7b7}[data-theme="dark"] .ifo-act-warn{color:#fcd34d}[data-theme="dark"] .ifo-act-bad{color:#fda4af}
