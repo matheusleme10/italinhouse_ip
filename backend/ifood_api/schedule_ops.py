@@ -43,14 +43,8 @@ def message_for(outcome: str, *, name: str | None, wanted: list[dict], changed: 
     who = f"«{name}»" if name else "o produto"
     if outcome == "unchanged":
         return f"A agenda de {who} já está exatamente assim no iFood. Nada foi enviado."
-    if outcome == "confirmed":
-        timing = ""
-        if propagation and propagation.get("propagationMs") is not None:
-            limit = (propagation.get("limitMs") or 2000) / 1000
-            timing = (f" Conferido por leitura posterior em {propagation['propagationMs']} ms (dentro do limite de {limit:g} s)."
-                      if propagation.get("withinLimit") else
-                      f" Conferido por leitura posterior em {propagation['propagationMs']} ms (FORA do limite de {limit:g} s).")
-        return f"A agenda de {who} foi salva ({count_text(len(wanted))}) e conferida no iFood.{timing} Preço, status e adicionais não foram enviados."
+    if outcome == "confirmed":                                          # o tempo da leitura posterior aparece à parte, no cartão de resultado
+        return f"A agenda de {who} foi salva ({count_text(len(wanted))}) e conferida no iFood por leitura posterior. Preço, status e adicionais não foram enviados."
     if outcome == "altered":
         return (f"A agenda de {who} foi confirmada, mas outros campos do produto mudaram entre a leitura anterior e a posterior "
                 f"({', '.join(changed)}). O portal enviou somente a agenda; pode ter sido uma edição simultânea fora do portal. Confira o produto.")
