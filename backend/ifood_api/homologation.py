@@ -23,6 +23,7 @@ from . import catalog_model as model
 from . import propagation as prop
 from .api import ApiResult, IFoodApi
 from .audit import AuditTrail
+from .concurrency import ENTITY_LOCKS, entity_key
 from .config import IFoodSettings
 from .errors import IFoodError
 from .service import IFoodReader
@@ -325,27 +326,33 @@ class Homologation:
             results.append({"locale": locale, "operation": op, "ids": ids, "sent": payload, "verification": await self._finish_verification(op, verification)})
         return {"languages": results}
 
+    # As escritas de preço/status de UMA entidade passam pela mesma fila (concurrency.py): duas operações simultâneas no mesmo item
+    # não se sobrepõem nem confundem a conferência por leitura posterior uma da outra.
     async def set_item_price(self, ctx: WriteContext, merchant_id: str, item_id: str, data: Any) -> dict:
         mid, body = self._prepare(ctx, "item.price", merchant_id, lambda _m: model.item_price_body(item_id, data))
-        return await self._patch_and_verify(ctx, mid, "item.price", "items/price", body, field="price", item_id=item_id,
-                                            pick=lambda flat: flat.get("item"), hints=self._hints(data), by_context="priceByCatalog")
+        async with ENTITY_LOCKS.hold(entity_key(mid, item_id)):
+            return await self._patch_and_verify(ctx, mid, "item.price", "items/price", body, field="price", item_id=item_id,
+                                                pick=lambda flat: flat.get("item"), hints=self._hints(data), by_context="priceByCatalog")
 
     async def set_item_status(self, ctx: WriteContext, merchant_id: str, item_id: str, data: Any) -> dict:
         mid, body = self._prepare(ctx, "item.status", merchant_id, lambda _m: model.item_status_body(item_id, data))
-        return await self._patch_and_verify(ctx, mid, "item.status", "items/status", body, field="status", item_id=item_id,
-                                            pick=lambda flat: flat.get("item"), hints=self._hints(data), by_context="statusByCatalog")
+        async with ENTITY_LOCKS.hold(entity_key(mid, item_id)):
+            return await self._patch_and_verify(ctx, mid, "item.status", "items/status", body, field="status", item_id=item_id,
+                                                pick=lambda flat: flat.get("item"), hints=self._hints(data), by_context="statusByCatalog")
 
     async def set_option_price(self, ctx: WriteContext, merchant_id: str, option_id: str, data: Any) -> dict:
         mid, body = self._prepare(ctx, "option.price", merchant_id, lambda _m: model.option_price_body(option_id, data))
         hints = self._hints(data)
-        return await self._patch_and_verify(ctx, mid, "option.price", "options/price", body, field="price", item_id=hints["itemId"],
-                                            pick=lambda flat: self._find_option(flat, option_id), hints=hints, by_context="priceByCatalog")
+        async with ENTITY_LOCKS.hold(entity_key(mid, hints["itemId"], option_id)):
+            return await self._patch_and_verify(ctx, mid, "option.price", "options/price", body, field="price", item_id=hints["itemId"],
+                                                pick=lambda flat: self._find_option(flat, option_id), hints=hints, by_context="priceByCatalog")
 
     async def set_option_status(self, ctx: WriteContext, merchant_id: str, option_id: str, data: Any) -> dict:
         mid, body = self._prepare(ctx, "option.status", merchant_id, lambda _m: model.option_status_body(option_id, data))
         hints = self._hints(data)
-        return await self._patch_and_verify(ctx, mid, "option.status", "options/status", body, field="status", item_id=hints["itemId"],
-                                            pick=lambda flat: self._find_option(flat, option_id), hints=hints, by_context="statusByCatalog")
+        async with ENTITY_LOCKS.hold(entity_key(mid, hints["itemId"], option_id)):
+            return await self._patch_and_verify(ctx, mid, "option.status", "options/status", body, field="status", item_id=hints["itemId"],
+                                                pick=lambda flat: self._find_option(flat, option_id), hints=hints, by_context="statusByCatalog")
 
     @staticmethod
     def _find_option(flat: dict, option_id: str) -> dict | None:
@@ -361,7 +368,14 @@ class Homologation:
         action_name = f"{kind}.availability" if kind in ("item", "option") else "availability"
         mid, req = self._prepare(ctx, action_name, merchant_id, lambda _m: model.availability_request(kind, entity_id, data))
         owner = req["id"] if kind == "item" else req["itemId"]
+        # Travas e validação já passaram (negações são auditadas sem esperar). Duas operações no MESMO item entram em fila: a segunda
+        # relê o estado depois da primeira e, se o item já está como pedido, não envia nada (`unchanged`).
+        async with ENTITY_LOCKS.hold(entity_key(mid, owner)) as queued:
+            result = await self._change_availability(ctx, mid, kind, req, owner, action_name)
+        result["technical"]["queued"] = queued
+        return result
 
+    async def _change_availability(self, ctx: WriteContext, mid: str, kind: str, req: dict, owner: str, action_name: str) -> dict:
         # Leituras (não são escritas): canais do catálogo e o estado real do item/adicional, ANTES do PATCH.
         try:
             found = prop.catalog_contexts(await self.reader.list_catalogs(mid), req["catalogId"])
