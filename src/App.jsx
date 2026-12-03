@@ -4,6 +4,7 @@ import { PortalHeader } from './components/layout/PortalHeader.jsx';
 import { ChunkErrorBoundary } from './components/layout/ChunkErrorBoundary.jsx';
 import { AnalysisFilters } from './components/ui/AnalysisFilters.jsx';
 import { BrandScopeBar } from './components/ui/BrandScopeBar.jsx';
+import { PageSkeleton } from './components/ui/Skeleton.jsx';
 import { DashPage } from './pages/DashPage.jsx';
 import { FranchPage } from './pages/FranchPage.jsx';
 import { ItemsOverviewPage } from './pages/ItemsOverviewPage.jsx';
@@ -613,6 +614,7 @@ export function App() {
   }
 
   const activeBrand = context?.brandId ? brandById(context.brandId) : null;
+  const themeBrand = activeBrand || (isAdmin && scopeBrand !== 'all' ? brandById(scopeBrand) : null);
   // "Dados até" (rodapé da sidebar) tem que mostrar a última carga REAL
   // (data+turno), não o filtro que o usuário tem selecionado na tela — senão
   // clicar em "Almoço" faz o indicador dizer "Dados até Almoço" mesmo já
@@ -623,7 +625,7 @@ export function App() {
   const lastLoadShift = latestFullLoad?.shift || defaultShift;
 
   return (
-    <div className="app-shell has-sidebar" style={brandThemeVars(activeBrand)}>
+    <div className="app-shell has-sidebar" style={brandThemeVars(themeBrand)}>
       <PortalHeader tab={tab} onTabChange={setTab} all={pageRows} lastDate={lastLoadDate} brand={activeBrand}
         shift={lastLoadShift} syncing={syncing} context={context} role={auth.role}
         roleLabel={auth.v2 ? ROLE_LABELS[v2Me?.user?.role] : undefined}
@@ -661,7 +663,7 @@ export function App() {
         )}
 
         <ChunkErrorBoundary>
-        <Suspense fallback={<main className="app-main"><div className="loading-state">Carregando...</div></main>}>
+        <Suspense fallback={<main className="app-main"><PageSkeleton /></main>}>
         <main className="app-main">
           {tab === 'network' && isAdmin && <NetworkPage all={networkRows} financialRows={exactSnapshotDates.length ? draftedDetailRows : draftedProductRows} summary={networkSnapshot} />}
           {tab === 'dash' && !isAdmin && (

@@ -1,31 +1,275 @@
-/* Login individual (v2): reaproveita .login-*, .identity-* e .access-*; só o que é novo fica aqui. */
-.av2-links{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px}
-.av2-link{padding:4px 0;border:0;color:#b50d31;background:none;font:inherit;font-size:13px;font-weight:700;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
-.av2-link-muted{color:#667085;font-weight:600}
-.av2-rules{display:grid;gap:3px;margin:2px 0 6px;padding:0;list-style:none;color:#667085;font-size:12px}
-.av2-rules li.ok{color:#047857}
-.av2-hint-error{color:#9f1239;font-size:12px}
-.av2-hint{display:block;margin-top:4px;color:#667085;font-size:12px;line-height:1.5}
-.av2-banner{padding:12px 14px;border:1px solid #fde68a;border-radius:12px;color:#92400e;background:#fffbeb;font-size:13px;line-height:1.5}
-.av2-link-box{display:grid;gap:8px;padding:16px;border:1px solid #bfdbfe;border-radius:14px;background:#eff6ff;color:#1e3a8a}
-.av2-link-box p{margin:0;font-size:12px;line-height:1.5}.av2-link-box input{min-height:42px;padding:0 12px;border:1px solid #bfdbfe;border-radius:10px;font:inherit;font-size:12px}
-.av2-link-box div{display:flex;gap:8px;flex-wrap:wrap}
-.av2-tabs{display:flex;gap:6px;border-bottom:1px solid #e4e8f0}
-.av2-tabs button{padding:10px 14px;border:0;border-bottom:2px solid transparent;color:#667085;background:none;font:inherit;font-weight:700;cursor:pointer}
-.av2-tabs button.active{color:#b50d31;border-bottom-color:#c8102e}
-.av2-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:18px;align-items:start}
-.av2-panel{position:sticky;top:12px}.av2-panel label{margin-top:8px;color:#344054;font-size:11px;font-weight:800}
-.av2-panel input[type=text],.av2-panel input[type=email],.av2-panel input:not([type]),.av2-panel select{min-height:44px;padding:0 12px;border:1px solid #dce1e9;border-radius:12px;font:inherit;background:#fff;color:#101828}
-.av2-inline{display:flex;gap:8px;align-items:center}.av2-inline select{flex:1}
-.av2-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.av2-panel button,.av2-link-box button,.av2-hero-btn{min-height:40px;padding:0 14px;border:0;border-radius:11px;color:#fff;background:linear-gradient(90deg,#d9163b,#a8072a);font:inherit;font-weight:800;cursor:pointer}
-.av2-panel button:disabled,.av2-link-box button:disabled{opacity:.45;cursor:not-allowed}
-.av2-panel button.av2-secondary,.av2-link-box button.av2-secondary{border:1px solid #dfe3eb;color:#475467;background:#fff}
-.av2-panel button.danger-button{background:#fff;color:#b50d31;border:1px solid #fecdd3}
-.av2-units{display:grid;gap:6px}.av2-units-list{display:grid;gap:4px;max-height:210px;overflow:auto;padding:8px;border:1px solid #e4e8f0;border-radius:12px;background:#fafafa}
-.av2-units-list label{display:flex;align-items:center;gap:8px;margin:0;font-weight:600;color:#344054}
-.av2-row-selected{background:#fff1f2}.access-table tr[tabindex]{cursor:pointer}
-.av2-perms{margin-top:8px}.av2-perm-grid{display:grid;gap:6px;max-height:240px;overflow:auto;margin:8px 0}
-.av2-perm-grid>div{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;font-size:12px}
-.access-success{padding:11px 13px;border:1px solid #a7f3d0;border-radius:11px;color:#065f46;background:#ecfdf5;font-size:12px}
-@media(max-width:980px){.av2-grid{grid-template-columns:1fr}.av2-panel{position:static}}
+/* Login individual (v2) e abas compartilhadas — alimentado pelos tokens do Design System */
+.av2-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 14px;
+}
+
+.av2-link {
+  padding: 4px 0;
+  border: 0;
+  color: var(--portal-accent);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.av2-link-muted {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.av2-rules {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 8px;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.av2-rules li.ok {
+  color: var(--status-ok);
+}
+
+.av2-hint-error {
+  color: var(--status-danger);
+  font-size: 12px;
+}
+
+.av2-hint {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.av2-banner {
+  padding: 10px 14px;
+  border: 1px solid var(--status-warn-border);
+  border-radius: var(--radius-lg);
+  color: var(--status-warn);
+  background: var(--status-warn-bg);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.av2-link-box {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--status-info-border);
+  border-radius: var(--radius-lg);
+  background: var(--status-info-bg);
+  color: var(--status-info);
+}
+
+.av2-link-box p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.av2-link-box input {
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--status-info-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.av2-link-box div {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.av2-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.av2-tabs button {
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--text-muted);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.av2-tabs button:hover:not(.active) {
+  color: var(--text-primary);
+}
+
+.av2-tabs button.active {
+  color: var(--portal-accent);
+  border-bottom-color: var(--portal-accent);
+}
+
+.av2-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.av2-panel {
+  position: sticky;
+  top: 12px;
+}
+
+.av2-panel label {
+  margin-top: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.av2-panel input[type=text],
+.av2-panel input[type=email],
+.av2-panel input:not([type]),
+.av2-panel select {
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: 13px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+}
+
+.av2-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.av2-inline select {
+  flex: 1;
+}
+
+.av2-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.av2-panel button,
+.av2-link-box button,
+.av2-hero-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--portal-accent-contrast);
+  background: var(--portal-accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.av2-panel button:hover:not(:disabled),
+.av2-link-box button:hover:not(:disabled),
+.av2-hero-btn:hover:not(:disabled) {
+  background: var(--portal-accent-strong);
+}
+
+.av2-panel button:disabled,
+.av2-link-box button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.av2-panel button.av2-secondary,
+.av2-link-box button.av2-secondary {
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+}
+
+.av2-panel button.danger-button {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+  border: 1px solid var(--status-danger-border);
+}
+
+.av2-units {
+  display: grid;
+  gap: 6px;
+}
+
+.av2-units-list {
+  display: grid;
+  gap: 4px;
+  max-height: 210px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.av2-units-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.av2-row-selected {
+  background: var(--portal-accent-soft);
+}
+
+.access-table tr[tabindex] {
+  cursor: pointer;
+}
+
+.av2-perms {
+  margin-top: 8px;
+}
+
+.av2-perm-grid {
+  display: grid;
+  gap: 6px;
+  max-height: 240px;
+  overflow: auto;
+  margin: 8px 0;
+}
+
+.av2-perm-grid > div {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+@media (max-width: 980px) {
+  .av2-grid {
+    grid-template-columns: 1fr;
+  }
+  .av2-panel {
+    position: static;
+  }
+}

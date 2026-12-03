@@ -1,10 +1,73 @@
-/* Menu lateral agrupado e marca gráfica por tema (src/config/brand-themes.js). Sem tema ativo nada aqui muda o visual padrão. */
-.sidebar-nav-group{display:flex;flex-direction:column;gap:3px}
-.sidebar-nav-group+.sidebar-nav-group{margin-top:10px}
-.sidebar-group-title{padding:6px 12px 3px;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#98a2b3}
-[data-theme="dark"] .sidebar-group-title{color:var(--ih-muted,#8b95a5)}
-.sidebar-nav-item.active{color:var(--portal-accent,#be123c)}
-.portal-sidebar .brand-mark .ih-monogram-brand{background:linear-gradient(145deg,var(--brand-mark-from,#e11d48),var(--brand-mark-to,#9f1239));box-shadow:0 12px 28px color-mix(in srgb,var(--brand-mark-to,#9f1239) 28%,transparent)}
-.portal-sidebar .brand-mark .brand-logo{display:block;width:44px;height:44px;object-fit:contain;border-radius:12px}
-@media(max-width:980px){.sidebar-group-title{display:none}.sidebar-nav-group+.sidebar-nav-group{margin-top:6px;padding-top:6px;border-top:1px solid rgba(228,232,240,.9)}}
-@media(max-width:720px){.sidebar-nav-group{display:contents}.sidebar-nav-group+.sidebar-nav-group{margin:0;padding:0;border:0}}
+/* Menu lateral agrupado e marca gráfica por tema (src/config/brand-themes.js).
+   Consome exclusivamente variáveis CSS centralizadas (tokens.css + brandThemeVars). */
+
+.sidebar-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-nav-group + .sidebar-nav-group {
+  margin-top: 12px;
+}
+
+.sidebar-group-title {
+  padding: 4px 10px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.sidebar-nav-item.active {
+  color: var(--portal-accent);
+  background: var(--portal-accent-soft);
+  font-weight: 650;
+}
+
+.portal-sidebar .brand-mark .ih-monogram-brand {
+  background: linear-gradient(145deg, var(--brand-mark-from, var(--portal-accent)), var(--brand-mark-to, var(--portal-accent-strong)));
+}
+
+.portal-sidebar .brand-mark .brand-logo {
+  display: block;
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+}
+
+.portal-sidebar.is-collapsed .sidebar-group-title {
+  display: none;
+}
+
+.portal-sidebar.is-collapsed .sidebar-nav-group + .sidebar-nav-group {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 980px) {
+  .sidebar-group-title {
+    display: none;
+  }
+
+  .sidebar-nav-group + .sidebar-nav-group {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+  }
+}
+
+@media (max-width: 720px) {
+  .sidebar-nav-group {
+    display: contents;
+  }
+
+  .sidebar-nav-group + .sidebar-nav-group {
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+}

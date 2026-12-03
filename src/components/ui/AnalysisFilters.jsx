@@ -96,7 +96,7 @@ export function AnalysisFilters({
         </button>
         <div className="date-custom-wrap">
           <button type="button" className={preset === 'custom' ? 'active' : ''} onClick={openCustom}>
-            Personalizado 📅
+            <Ic n="calendar" s={12} c="currentColor" /> Personalizado
           </button>
           {calendarOpen && (
             <PeriodCalendar
