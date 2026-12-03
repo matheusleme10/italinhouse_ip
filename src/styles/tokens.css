@@ -1,0 +1,240 @@
+/* ==========================================================================
+   Ital'in House Operational Portal — Design System Tokens
+   Single source of truth for colors, surfaces, typography, spacing, radii,
+   elevation, semantic statuses, and brand accent overrides.
+   ========================================================================== */
+
+:root {
+  /* ---- Typography ---- */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+
+  --text-2xs: 0.6875rem; /* 11px - uppercase eyebrows, dense captions */
+  --text-xs:  0.75rem;   /* 12px - table cells, secondary metadata, pills */
+  --text-sm:  0.8125rem; /* 13px - controls, nav items, dense body */
+  --text-base: 0.875rem; /* 14px - body text */
+  --text-md:  1rem;      /* 16px - card / section titles */
+  --text-lg:  1.125rem;  /* 18px - subsection headings */
+  --text-xl:  1.375rem;  /* 22px - page titles */
+  --text-2xl: 1.75rem;   /* 28px - KPI numbers, display titles */
+
+  /* ---- Spacing scale (4px grid) ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* ---- Radii ---- */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-pill: 9999px;
+
+  /* ---- Neutral Surfaces (Light) ---- */
+  --bg-canvas:    #F7F8FA;
+  --bg-surface:   #FFFFFF;
+  --bg-subtle:    #F3F5F8;
+  --bg-muted:     #EBEEF4;
+  --bg-hover:     #F1F4F8;
+  --bg-input:     #FFFFFF;
+  --bg-sidebar:   #FFFFFF;
+
+  /* ---- Hairline Borders (Light) ---- */
+  --border-subtle:  #E8ECF2;
+  --border-default: #D7DDE7;
+  --border-strong:  #B8C2D1;
+
+  /* ---- Text Hierarchy (Light — WCAG AA+) ---- */
+  --text-primary:   #0F172A;
+  --text-secondary: #334155;
+  --text-muted:     #64748B;
+  --text-faint:     #94A3B8;
+
+  /* ---- Brand Accent (Dynamic — overridden by brandThemeVars) ---- */
+  --portal-accent:          #C8102E;
+  --portal-accent-strong:   #9E0D24;
+  --portal-accent-soft:     #FFF1F2;
+  --portal-accent-contrast: #FFFFFF;
+  --portal-accent-border:   color-mix(in srgb, var(--portal-accent) 24%, var(--border-subtle));
+  --portal-accent-ring:     color-mix(in srgb, var(--portal-accent) 18%, transparent);
+
+  /* ---- Semantic Status Colors (Consistent across ALL brands) ---- */
+  --status-ok:        #047857;
+  --status-ok-bg:     #ECFDF5;
+  --status-ok-border: #A7F3D0;
+
+  --status-warn:        #B45309;
+  --status-warn-bg:     #FFFBEB;
+  --status-warn-border: #FDE68A;
+
+  --status-danger:        #BE123C;
+  --status-danger-bg:     #FFF1F2;
+  --status-danger-border: #FECDD3;
+
+  --status-info:        #1D4ED8;
+  --status-info-bg:     #EFF6FF;
+  --status-info-border: #BFDBFE;
+
+  --status-purple:        #6D28D9;
+  --status-purple-bg:     #F5F3FF;
+  --status-purple-border: #DDD6FE;
+
+  --status-orange:        #C2410C;
+  --status-orange-bg:     #FFF7ED;
+  --status-orange-border: #FED7AA;
+
+  --status-neutral:        #475569;
+  --status-neutral-bg:     #F1F5F9;
+  --status-neutral-border: #CBD5E1;
+
+  /* ---- Elevation (Crisp SaaS hairlines, restrained depth) ---- */
+  --shadow-xs:  0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm:  0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-md:  0 4px 12px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-lg:  0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-modal: 0 24px 56px rgba(15, 23, 42, 0.24), 0 4px 12px rgba(15, 23, 42, 0.1);
+
+  /* ---- Motion ---- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+
+  /* ---- Layout Dimensions ---- */
+  --sidebar-width: 244px;
+  --sidebar-collapsed: 68px;
+  --content-max: 1440px;
+
+  /* ---- Legacy --ih-* Aliases (used by src/constants.js `C`) ---- */
+  --ih-red:      #DC2626;
+  --ih-red2:     #991B1B;
+  --ih-redL:     #FEF2F2;
+  --ih-redM:     #FECACA;
+  --ih-white:    #FFFFFF;
+  --ih-bg:       #F3F5F8;
+  --ih-card:     #FFFFFF;
+  --ih-border:   #E8ECF2;
+  --ih-text:     #0F172A;
+  --ih-sub:      #334155;
+  --ih-muted:    #64748B;
+  --ih-green:    #059669;
+  --ih-greenL:   #ECFDF5;
+  --ih-greenM:   #A7F3D0;
+  --ih-amber:    #D97706;
+  --ih-amberL:   #FFFBEB;
+  --ih-amberM:   #FDE68A;
+  --ih-blue:     #1D4ED8;
+  --ih-blueL:    #EFF6FF;
+  --ih-blueM:    #BFDBFE;
+  --ih-purple:   #6D28D9;
+  --ih-purpleL:  #F5F3FF;
+  --ih-purpleM:  #DDD6FE;
+  --ih-orange:   #C2410C;
+  --ih-orangeL:  #FFF7ED;
+  --ih-orangeM:  #FED7AA;
+  --ih-teal:     #0F766E;
+  --ih-tealL:    #F0FDFA;
+  --ih-page-bg:  #F7F8FA;
+  --ih-surface:  #FFFFFF;
+  --ih-surface-2: #F3F5F8;
+  --ih-input-bg: #FFFFFF;
+}
+
+/* ==========================================================================
+   Dark Theme — Crisp slate surfaces, high legibility, balanced contrast
+   ========================================================================== */
+[data-theme="dark"] {
+  --bg-canvas:    #090D16;
+  --bg-surface:   #101726;
+  --bg-subtle:    #161F31;
+  --bg-muted:     #1D283E;
+  --bg-hover:     #1E2A42;
+  --bg-input:     #0D1320;
+  --bg-sidebar:   #0D1321;
+
+  --border-subtle:  rgba(148, 163, 184, 0.14);
+  --border-default: rgba(148, 163, 184, 0.24);
+  --border-strong:  rgba(148, 163, 184, 0.38);
+
+  --text-primary:   #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted:     #94A3B8;
+  --text-faint:     #64748B;
+
+  --portal-accent-soft: color-mix(in srgb, var(--portal-accent) 16%, var(--bg-surface));
+  --portal-accent-border: color-mix(in srgb, var(--portal-accent) 34%, var(--border-subtle));
+  --portal-accent-ring: color-mix(in srgb, var(--portal-accent) 28%, transparent);
+
+  --status-ok:        #34D399;
+  --status-ok-bg:     rgba(16, 185, 129, 0.14);
+  --status-ok-border: rgba(52, 211, 153, 0.32);
+
+  --status-warn:        #FBBF24;
+  --status-warn-bg:     rgba(245, 158, 11, 0.14);
+  --status-warn-border: rgba(251, 191, 36, 0.34);
+
+  --status-danger:        #FB7185;
+  --status-danger-bg:     rgba(244, 63, 94, 0.15);
+  --status-danger-border: rgba(251, 113, 133, 0.34);
+
+  --status-info:        #60A5FA;
+  --status-info-bg:     rgba(59, 130, 246, 0.15);
+  --status-info-border: rgba(96, 165, 250, 0.34);
+
+  --status-purple:        #A78BFA;
+  --status-purple-bg:     rgba(139, 92, 246, 0.15);
+  --status-purple-border: rgba(167, 139, 250, 0.34);
+
+  --status-orange:        #FB923C;
+  --status-orange-bg:     rgba(249, 115, 22, 0.15);
+  --status-orange-border: rgba(251, 146, 60, 0.34);
+
+  --status-neutral:        #CBD5E1;
+  --status-neutral-bg:     rgba(148, 163, 184, 0.15);
+  --status-neutral-border: rgba(148, 163, 184, 0.28);
+
+  --shadow-xs:  0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm:  0 2px 6px rgba(0, 0, 0, 0.32);
+  --shadow-md:  0 6px 18px rgba(0, 0, 0, 0.4);
+  --shadow-lg:  0 14px 36px rgba(0, 0, 0, 0.5);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.65);
+
+  /* Legacy --ih-* Aliases (Dark) */
+  --ih-red:      #FB7185;
+  --ih-red2:     #FDA4AF;
+  --ih-redL:     rgba(244, 63, 94, 0.15);
+  --ih-redM:     rgba(251, 113, 133, 0.32);
+  --ih-white:    #101726;
+  --ih-bg:       #161F31;
+  --ih-card:     #101726;
+  --ih-border:   rgba(148, 163, 184, 0.16);
+  --ih-text:     #F1F5F9;
+  --ih-sub:      #CBD5E1;
+  --ih-muted:    #94A3B8;
+  --ih-green:    #34D399;
+  --ih-greenL:   rgba(16, 185, 129, 0.14);
+  --ih-greenM:   rgba(52, 211, 153, 0.32);
+  --ih-amber:    #FBBF24;
+  --ih-amberL:   rgba(245, 158, 11, 0.14);
+  --ih-amberM:   rgba(251, 191, 36, 0.34);
+  --ih-blue:     #60A5FA;
+  --ih-blueL:    rgba(59, 130, 246, 0.15);
+  --ih-blueM:    rgba(96, 165, 250, 0.34);
+  --ih-purple:   #A78BFA;
+  --ih-purpleL:  rgba(139, 92, 246, 0.15);
+  --ih-purpleM:  rgba(167, 139, 250, 0.34);
+  --ih-orange:   #FB923C;
+  --ih-orangeL:  rgba(249, 115, 22, 0.15);
+  --ih-orangeM:  rgba(251, 146, 60, 0.34);
+  --ih-teal:     #2DD4BF;
+  --ih-tealL:    rgba(45, 212, 191, 0.14);
+  --ih-page-bg:  #090D16;
+  --ih-surface:  #101726;
+  --ih-surface-2: #161F31;
+  --ih-input-bg: #0D1320;
+}
