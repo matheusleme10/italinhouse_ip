@@ -14,6 +14,7 @@ import asyncio
 import copy
 import dataclasses
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -82,8 +83,9 @@ class World:
     def reset(self) -> None:
         # lag: leituras do /flat que ainda devolvem o valor antigo · delayMs: atraso da listagem por loja · stuck: itens cuja restrição o iFood
         # mantém após reativar · failListing: lojas cuja listagem falha · failPatch: nº de PATCHs de status que falham (500) ·
-        # slowPatchMs: atraso do PATCH · ignoreWrites: o iFood responde 200 ao PATCH mas NÃO grava (nunca propaga)
-        self.mode = {"lag": 0, "delayMs": {}, "stuck": [], "failListing": [], "failPatch": 0, "slowPatchMs": 0, "ignoreWrites": False}
+        # slowPatchMs: atraso do PATCH · ignoreWrites: o iFood responde 200 ao PATCH (status ou agenda) mas NÃO grava (nunca propaga) ·
+        # mergeSideEffect: o merge patch da agenda mexe também no preço (simula edição simultânea/efeito colateral, para a conferência de integridade)
+        self.mode = {"lag": 0, "delayMs": {}, "stuck": [], "failListing": [], "failPatch": 0, "slowPatchMs": 0, "ignoreWrites": False, "mergeSideEffect": False}
         self.fake = FakeIFood()
         self.stores: dict[str, CatalogStore] = {}
         self.categories: dict[str, list[dict]] = {}
@@ -124,11 +126,13 @@ class World:
             _item(ITEMS["espaguete"], "Espaguete à Bolonhesa", CAT["pratos"], AVAILABLE, UNAVAILABLE, 34.9),
             _item(ITEMS["file"], "Filé com Fritas", CAT["pratos"], AVAILABLE, None, 49.9, groups, options),
             _item(ITEMS["hamburguer"], "Hambúrguer Clássico", CAT["lanches"], UNAVAILABLE, UNAVAILABLE, 27.5),
-            _item(ITEMS["sanduiche"], "Sanduíche Natural", CAT["lanches"], AVAILABLE, None, 18.0),
+            _item(ITEMS["sanduiche"], "Sanduíche Natural", CAT["lanches"], AVAILABLE, None, 18.0),         # com agenda (Seg–Sex, 11:00–15:00)
             _item(ITEMS["batata"], "Batata Frita", CAT["lanches"], AVAILABLE, None, 16.0),
             _item(ITEMS["pudim"], "Pudim de Leite", CAT["sobremesas"], AVAILABLE, None, 12.0),
         ):
             store.items[entry["item"]["id"]] = copy.deepcopy(entry)
+        store.items[ITEMS["sanduiche"]]["item"]["shifts"] = [{"startTime": "11:00", "endTime": "15:00", "monday": True, "tuesday": True, "wednesday": True,
+                                                              "thursday": True, "friday": True, "saturday": False, "sunday": False}]
         self.restrictions[M1] = {ITEMS["hamburguer"]: "ITEM_PAUSED", ITEMS["batata"]: "ITEM_OUT_OF_STOCK"}
 
     def _seed_m2(self) -> None:
@@ -189,6 +193,9 @@ class World:
                 delay = self.mode["delayMs"].get(merchant, 0)
                 if delay:
                     await asyncio.sleep(delay / 1000)
+        merge_patch = request.method == "PATCH" and re.search(r"/items/[0-9a-f\-]{36}$", path) is not None       # PATCH /items/{id} (agenda)
+        if merge_patch and self.mode["slowPatchMs"]:
+            await asyncio.sleep(self.mode["slowPatchMs"] / 1000)
         if request.method == "PATCH" and path.endswith(("/items/status", "/options/status")):
             if self.mode["slowPatchMs"]:
                 await asyncio.sleep(self.mode["slowPatchMs"] / 1000)
@@ -197,7 +204,8 @@ class World:
                 return httpx.Response(500, json={"code": "InternalError", "message": "Falha simulada ao gravar"})
         for store in self.stores.values():
             store.lag = self.mode["lag"]
-        if self.mode["ignoreWrites"] and request.method == "PATCH" and path.endswith(("/items/status", "/options/status")):
+            store.merge_hook = (lambda item: item.__setitem__("price", {"value": 99.0})) if self.mode["mergeSideEffect"] else None
+        if self.mode["ignoreWrites"] and request.method == "PATCH" and (path.endswith(("/items/status", "/options/status")) or merge_patch):
             snapshot = {merchant: copy.deepcopy(store.items) for merchant, store in self.stores.items()}
             response = self.fake(request)                          # registra a chamada e responde 200...
             for merchant, store in self.stores.items():
@@ -218,7 +226,8 @@ class World:
     def state(self) -> dict:
         out = {}
         for merchant, store in self.stores.items():
-            out[merchant] = {item_id: {"status": s["item"]["status"], "contextModifiers": s["item"].get("contextModifiers", []),
+            out[merchant] = {item_id: {"status": s["item"]["status"], "price": s["item"].get("price"), "shifts": s["item"].get("shifts"),
+                                       "contextModifiers": s["item"].get("contextModifiers", []),
                                        "options": {o["id"]: o["status"] for o in s.get("options", [])}} for item_id, s in store.items.items()}
         return out
 

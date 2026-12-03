@@ -407,3 +407,221 @@ describe('responsividade', () => {
     await shot(page, '04-cardapio-celular');
   });
 });
+
+// ------------------------------------------------------------------ agenda de disponibilidade (shifts) nos detalhes do produto
+describe('agenda de disponibilidade do produto (Cardápio › detalhes do produto)', () => {
+  const merge = async () => (await stack.writes()).filter((w) => w.method === 'PATCH' && /\/items\/[0-9a-f-]{36}$/.test(w.path));
+  const SHIFT = (startTime, endTime, on = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']) => ({ startTime, endTime,
+    ...Object.fromEntries(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map((d) => [d, on.includes(d)])) });
+  const settleSchedule = (page) => page.getByText('Atualizando a lista a partir do iFood').waitFor({ state: 'detached', timeout: 15000 }).catch(() => {});
+
+  async function openMenu(viewport) {
+    const page = await openPage(browser, stack.base, viewport);
+    await gotoMenu(page, 'Cardápio');
+    await page.locator('.ifo-menu').waitFor();
+    await rowOf(page, 'Sanduíche').waitFor();
+    return page;
+  }
+
+  async function startEditing(page, product) {
+    const cell = rowOf(page, product).getByTestId('schedule-cell');
+    if (!(await cell.evaluate((el) => el.open))) await cell.locator('summary').click();
+    await cell.getByRole('button', { name: 'Editar agenda', exact: true }).click();
+    const form = cell.getByTestId('schedule-form');
+    await form.waitFor();
+    await form.getByText('Lendo a agenda atual no iFood').waitFor({ state: 'detached' });
+    return { cell, form };
+  }
+
+  async function save(page, form) {
+    await form.getByRole('button', { name: 'Salvar agenda', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor();
+    await dialog.getByRole('button', { name: 'Salvar agenda', exact: true }).click();
+    await page.getByTestId('schedule-result').waitFor();
+    await settleSchedule(page);
+    return page.getByTestId('schedule-result');
+  }
+
+  it('o produto mostra a agenda; editar o fim do turno envia SOMENTE shifts, confirma por leitura posterior e não mexe em preço, status nem adicionais', async () => {
+    const page = await openMenu();
+    const before = await itemState('sanduiche');
+    assert.equal(before.shifts.length, 1);
+    await rowOf(page, 'Sanduíche').getByTestId('schedule-cell').locator('summary').click();
+    assert.match(await rowOf(page, 'Sanduíche').innerText(), /1 turno[\s\S]*Seg a Sex · 11:00 às 15:00/);
+    const { form } = await startEditing(page, 'Sanduíche');
+    assert.equal(await form.getByLabel('Fim do turno 1').inputValue(), '15:00');
+    await form.getByLabel('Fim do turno 1').fill('16:30');
+    await form.getByRole('button', { name: 'Salvar agenda', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor();
+    const text = await dialog.innerText();
+    assert.match(text, /Seg a Sex · 11:00 às 15:00/); assert.match(text, /Seg a Sex · 11:00 às 16:30/); assert.match(text, /somente a agenda/);
+    assert.deepEqual(await merge(), [], 'nada é enviado antes da confirmação');
+    await dialog.getByRole('button', { name: 'Salvar agenda', exact: true }).click();
+    const result = page.getByTestId('schedule-result');
+    await result.waitFor(); await settleSchedule(page);
+    assert.match(await result.innerText(), /Agenda salva e confirmada/); assert.match(await result.innerText(), /Conferência por leitura posterior: \d+ ms — dentro do limite de 2 s/);
+    assert.match(await result.innerText(), /sem alteração entre a leitura anterior e a posterior/);
+    assert.ok(await result.evaluate((el) => el.classList.contains('ifo-result-ok')));
+    const sent = await merge();
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].body, { shifts: [SHIFT('11:00', '16:30')] });                       // o corpo inteiro: só `shifts`
+    assert.deepEqual(Object.keys(sent[0].body), ['shifts']);
+    const after = await itemState('sanduiche');
+    assert.deepEqual({ ...after, shifts: null }, { ...before, shifts: null });                    // preço, status, contextos e adicionais idênticos
+    assert.deepEqual(after.shifts, [SHIFT('11:00', '16:30')]);
+    assert.match(await rowOf(page, 'Sanduíche').innerText(), /Seg a Sex · 11:00 às 16:30/);       // a lista foi relida do iFood
+    assert.equal(await page.getByTestId('schedule-form').count(), 0, 'sucesso fecha o editor');
+    assert.ok((await stack.audit()).files.some((f) => f.includes('ifood-audit')), 'auditoria gravada');
+    const technical = result.locator('details', { hasText: 'Detalhes técnicos' });
+    assert.equal(await technical.evaluate((el) => el.open), false);                                // detalhes técnicos recolhidos
+    await shot(page, '05-agenda-confirmada');
+    assert.deepEqual(page.problems, []);
+  });
+
+  it('produto com adicionais e sem agenda: usa o exemplo do iFood (todos os dias, 00:00–23:59) sem tocar em preço, status nem adicionais', async () => {
+    const page = await openMenu();
+    const before = await itemState('file');
+    assert.equal(before.shifts, null);                                                          // o iFood não informa agenda deste produto
+    assert.match(await rowOf(page, 'Filé com Fritas').innerText(), /Agenda não informada/);
+    const { form } = await startEditing(page, 'Filé com Fritas');
+    await form.getByRole('button', { name: 'Todos os dias, 00:00–23:59' }).click();
+    const result = await save(page, form);
+    assert.match(await result.innerText(), /Agenda salva e confirmada/);
+    const sent = await merge();
+    assert.deepEqual(sent.map((w) => w.body), [{ shifts: [SHIFT('00:00', '23:59', ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'])] }]);
+    const after = await itemState('file');
+    assert.deepEqual({ ...after, shifts: null }, { ...before, shifts: null });
+    assert.equal(after.price.value, 49.9); assert.equal(after.options[OPTION.bacon], 'UNAVAILABLE');
+    assert.equal((await stack.writes()).length, 1, 'uma única escrita no iFood');
+    assert.match(await rowOf(page, 'Filé com Fritas').innerText(), /1 turno[\s\S]*Todos os dias · 00:00 às 23:59/);
+    assert.deepEqual(page.problems, []);
+  });
+
+  it('dois turnos em dias diferentes: o iFood guarda os dois; turnos que se sobrepõem no mesmo dia são recusados na tela, sem nenhuma chamada', async () => {
+    const page = await openMenu();
+    const { form } = await startEditing(page, 'Sanduíche');
+    await form.getByRole('button', { name: 'Adicionar turno', exact: true }).click();         // novo turno nasce 11:00–15:00, todos os dias: sobrepõe o existente
+    await form.getByText(/Sobrepõe outro turno de/).first().waitFor();
+    assert.ok(await form.getByRole('button', { name: 'Salvar agenda', exact: true }).isDisabled());
+    assert.deepEqual(await stack.writes(), []);
+    for (const day of ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta']) await form.getByLabel(`${day} (turno 2)`).uncheck({ force: true });
+    await form.getByLabel('Início do turno 2').fill('18:00');
+    await form.getByLabel('Fim do turno 2').fill('22:30');
+    assert.ok(await form.getByRole('button', { name: 'Salvar agenda', exact: true }).isEnabled());
+    const result = await save(page, form);
+    assert.match(await result.innerText(), /Agenda salva e confirmada/);
+    assert.deepEqual((await itemState('sanduiche')).shifts.map((s) => [s.startTime, s.endTime, s.saturday, s.monday]),
+      [['11:00', '15:00', false, true], ['18:00', '22:30', true, false]]);
+    assert.match(await rowOf(page, 'Sanduíche').innerText(), /2 turnos/);
+    assert.deepEqual(page.problems, []);
+  });
+
+  it('fim antes do início, nenhum dia marcado e agenda igual à atual não deixam salvar; nada é enviado', async () => {
+    const page = await openMenu();
+    const { form } = await startEditing(page, 'Sanduíche');
+    const saveButton = form.getByRole('button', { name: 'Salvar agenda', exact: true });
+    assert.ok(await saveButton.isDisabled(), 'sem alteração');
+    await form.getByLabel('Fim do turno 1').fill('10:00');
+    await form.getByText(/O fim deve ser depois do início/).waitFor();
+    assert.ok(await saveButton.isDisabled());
+    await form.getByLabel('Fim do turno 1').fill('15:00');
+    for (const day of ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta']) await form.getByLabel(`${day} (turno 1)`).uncheck({ force: true });
+    await form.getByText('Marque ao menos um dia da semana.').waitFor();
+    assert.ok(await saveButton.isDisabled());
+    assert.ok(await form.getByRole('button', { name: 'Remover turno' }).isDisabled(), 'sempre resta um turno (limpar não é documentado)');
+    await form.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    assert.equal(await page.getByTestId('schedule-form').count(), 0);
+    assert.deepEqual(await stack.writes(), []);
+  });
+
+  it('HTTP 200 sem propagação: "Agenda não confirmada" em vermelho, o editor continua aberto com o rascunho e a janela de 2 s não é ampliada', async () => {
+    await stack.mode({ ignoreWrites: true });
+    const page = await openMenu();
+    const { form } = await startEditing(page, 'Sanduíche');
+    await form.getByLabel('Fim do turno 1').fill('17:00');
+    const started = Date.now();
+    const result = await save(page, form);
+    assert.ok(Date.now() - started < 9000, 'o portal não fica esperando indefinidamente');
+    const text = await result.innerText();
+    assert.match(text, /Agenda não confirmada/); assert.match(text, /Não considere a agenda aplicada/);
+    assert.ok(await result.evaluate((el) => el.classList.contains('ifo-result-bad')));
+    assert.equal((await merge()).length, 1, 'uma tentativa, sem reenvio automático');
+    assert.equal((await itemState('sanduiche')).shifts[0].endTime, '15:00');
+    assert.equal(await page.getByTestId('schedule-form').count(), 1, 'o rascunho continua na tela');
+    assert.equal(await page.getByLabel('Fim do turno 1').inputValue(), '17:00');
+    assert.deepEqual(page.problems, []);
+  });
+
+  it('propagação lenta dentro da janela: confirmada com o tempo medido', async () => {
+    await stack.mode({ lag: 2 });
+    const page = await openMenu();
+    const { form } = await startEditing(page, 'Sanduíche');
+    await form.getByLabel('Fim do turno 1').fill('14:00');
+    const result = await save(page, form);
+    assert.match(await result.innerText(), /Agenda salva e confirmada/);
+    const ms = Number((await result.innerText()).match(/leitura posterior: (\d+) ms/)[1]);
+    assert.ok(ms > 0 && ms <= 2000, `${ms} ms`);
+    assert.deepEqual(page.problems, []);
+  });
+
+  it('se o iFood alterar outro campo junto com a agenda, o resultado avisa (vermelho) e nomeia o campo; o corpo enviado continuou só com shifts', async () => {
+    await stack.mode({ mergeSideEffect: true });
+    const page = await openMenu();
+    const { form } = await startEditing(page, 'Sanduíche');
+    await form.getByLabel('Fim do turno 1').fill('16:00');
+    const result = await save(page, form);
+    const text = await result.innerText();
+    assert.match(text, /Agenda confirmada, mas outros campos mudaram/); assert.match(text, /item\.price/);
+    assert.ok(await result.evaluate((el) => el.classList.contains('ifo-result-bad')));
+    assert.deepEqual((await merge()).map((w) => Object.keys(w.body)), [['shifts']]);
+    assert.deepEqual(page.problems, []);
+  });
+
+  it('em outra loja (sem escrita liberada) a agenda só pode ser consultada: "Editar agenda" desabilitado e explicado', async () => {
+    const page = await openMenu();
+    await page.selectOption('#ifo-unit', OTHER_MERCHANT);
+    await rowOf(page, 'Feijoada').waitFor();
+    const buttons = page.getByRole('button', { name: 'Editar agenda', exact: true, includeHidden: true });      // dentro do <details> fechado
+    await buttons.first().waitFor({ state: 'attached' });
+    for (const button of await buttons.all()) {
+      assert.ok(await button.isDisabled());
+      assert.match(await button.getAttribute('title'), /Escritas bloqueadas neste ambiente/);
+    }
+    assert.deepEqual(await stack.writes(), []);
+  });
+
+  it('agenda e pausa do MESMO produto ao mesmo tempo (duas requisições reais): entram em fila, as duas confirmam e nenhuma desfaz a outra', async () => {
+    await stack.mode({ slowPatchMs: 300 });                                                      // o iFood demora a gravar: a segunda operação chega durante a primeira
+    const catalogs = await (await fetch(`${stack.base}/api/ifood/official/merchants/${TEST_MERCHANT}/catalogs`)).json();
+    const catalogId = (Array.isArray(catalogs) ? catalogs : catalogs.catalogs)[0].catalogId;
+    const base = `${stack.base}/api/ifood/official/homologation/merchants/${TEST_MERCHANT}/items/${ITEM.sanduiche}`;
+    const headers = { 'Content-Type': 'application/json', 'X-Portal-Confirm-Write': TEST_MERCHANT };
+    const [schedule, pause] = await Promise.all([
+      fetch(`${base}/schedule`, { method: 'PATCH', headers, body: JSON.stringify({ shifts: [SHIFT('09:00', '12:00')] }) }).then((r) => r.json()),
+      fetch(`${stack.base}/api/ifood/official/homologation/merchants/${TEST_MERCHANT}/availability/item/${ITEM.sanduiche}`, { method: 'POST', headers,
+        body: JSON.stringify({ action: 'pause', scope: 'all', catalogId }) }).then((r) => r.json()),
+    ]);
+    assert.equal(schedule.outcome, 'confirmed'); assert.equal(pause.outcome, 'confirmed');
+    assert.deepEqual([schedule.technical.queued, pause.technical.queued].sort(), [false, true]);
+    const after = await itemState('sanduiche');
+    assert.equal(after.status, 'UNAVAILABLE'); assert.deepEqual(after.shifts, [SHIFT('09:00', '12:00')]); assert.equal(after.price.value, 18);
+  });
+
+  it('celular (390 px): o editor da agenda cabe na tela, sem rolagem lateral, com dias e botões ao alcance do toque', async () => {
+    const page = await openMenu(VIEWPORTS.mobile);
+    const { form } = await startEditing(page, 'Sanduíche');
+    await form.scrollIntoViewIfNeeded();
+    const overflow = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+    assert.ok(overflow.scroll <= overflow.client + 1, JSON.stringify(overflow));
+    for (const control of await form.locator('button, input[type="time"], .ifo-sched-day').all()) {
+      const box = await control.boundingBox();
+      if (box) assert.ok(box.x >= 0 && box.x + box.width <= VIEWPORTS.mobile.width + 1, `controle fora da tela: ${JSON.stringify(box)}`);
+    }
+    const day = await form.locator('.ifo-sched-day').first().boundingBox();
+    assert.ok(day.height >= 40 && day.width >= 40, `alvo de toque pequeno: ${JSON.stringify(day)}`);
+    await shot(page, '06-agenda-celular');
+    assert.deepEqual(page.problems, []);
+  });
+});
