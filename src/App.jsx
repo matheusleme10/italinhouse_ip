@@ -37,15 +37,16 @@ import { applyPriceOverrides, fetchPriceOverrides, overrideKey, savePriceOverrid
 import { collapseShiftRows } from './utils/analytics.js';
 import { useAlertIgnores } from './hooks/useAlertIgnores.js';
 import { buildAlertCatalogOptions } from './utils/alert-ignores.js';
+import { IFOOD_TAB_IDS, isIfoodTab } from './utils/ifood-nav.js';
 
 const AdminPage = lazy(() => import('./pages/AdminPage.jsx').then((module) => ({ default: module.AdminPage })));
 const AutomatedNotificationPage = lazy(() => import('./pages/AutomatedNotificationPage.jsx').then((module) => ({ default: module.AutomatedNotificationPage })));
-const IFoodOfficialPage = lazy(() => import('./pages/IFoodOfficialPage.jsx').then((module) => ({ default: module.IFoodOfficialPage })));
+const IFoodWorkspace = lazy(() => import('./pages/ifood/IFoodWorkspace.jsx').then((module) => ({ default: module.IFoodWorkspace })));
 const UserManagementPage = lazy(() => import('./pages/UserManagementPage.jsx').then((module) => ({ default: module.UserManagementPage })));
 const ManagementPage = lazy(() => import('./pages/ManagementPage.jsx').then((module) => ({ default: module.ManagementPage })));
 
 // Abas que não usam os filtros de período/turno.
-const NON_ANALYSIS_TABS = ['notify', 'update', 'access', 'users', 'ifood'];
+const NON_ANALYSIS_TABS = ['notify', 'update', 'access', 'users', ...IFOOD_TAB_IDS];
 
 function summarizeUnits(entries, effectiveTo, effectiveShift) {
   const range = new Map();
@@ -699,7 +700,7 @@ export function App() {
               catalogOptions: alertIgnoreCatalogOptions, create: alertIgnores.create, restore: alertIgnores.restore,
             }} />
           )}
-          {tab === 'ifood' && isAdmin && <IFoodOfficialPage />}
+          {isIfoodTab(tab) && isAdmin && <IFoodWorkspace page={tab} onNavigate={setTab} canSeeTechnical />}
           {tab === 'users' && auth.v2 && v2Me?.canManageUsers && <UserManagementPage me={v2Me} />}
           {tab === 'feedback' && !isAdmin && <FranchiseFeedbackPage />}
           {tab === 'update' && isAdmin && (

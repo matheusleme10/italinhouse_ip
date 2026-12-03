@@ -571,7 +571,7 @@ function Interruptions({ ctx }) {
           <div className="access-table-wrap"><table className="access-table">
             <thead><tr><th>Descrição</th><th>Início</th><th>Fim</th><th /></tr></thead>
             <tbody>{list.map((entry) => (
-              <tr key={entry.id}><td>{entry.description || '—'}<small>{entry.id}</small></td><td>{entry.start || '—'}</td><td>{entry.end || '—'}</td>
+              <tr key={entry.id}><td>{entry.description || '—'}<details className="ifo-tech"><summary>Detalhes técnicos</summary><code>{entry.id}</code></details></td><td>{entry.start || '—'}</td><td>{entry.end || '—'}</td>
                 <td><button type="button" className="ifo-link" disabled={!ctx.canWrite || ctx.busy} onClick={() => remove(entry)}>Remover…</button></td></tr>
             ))}</tbody>
           </table></div>

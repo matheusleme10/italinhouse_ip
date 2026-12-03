@@ -1,3 +1,5 @@
+import { IFOOD_PAGES } from './utils/ifood-nav.js';
+
 // Os valores apontam para variáveis CSS (definidas em global.css, com
 // substituições em [data-theme="dark"]) em vez de hex fixo. Assim o modo
 // escuro se propaga automaticamente para todo lugar que usa `C.xxx` em
@@ -30,7 +32,7 @@ export const ADMIN_TABS = [
   { id: 'access', label: 'Gestão', icon: 'access' },
   { id: 'notify', label: 'Avisos',     icon: 'alert'  },
   { id: 'update', label: 'Atualizar Dados', icon: 'upload' },
-  { id: 'ifood', label: 'API iFood', icon: 'network' },
+  ...IFOOD_PAGES.map(({ id, label, icon }) => ({ id, label: `iFood · ${label}`, icon })),
 ];
 
 export const FRANCHISE_TABS = [

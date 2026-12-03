@@ -44,7 +44,19 @@ Auditoria: eventos `ifood_write_audit` (início/fim/negado, sem corpo) no log do
 
 ## 3. Como usar a interface
 
-Aba administrativa **API iFood** → selecione a loja de teste → role até o painel **Homologação do Catalog** (aparece quando a conexão está configurada). Abas do painel: **Estado e travas · Categorias · Itens e adicionais · Preço e disponibilidade · Idiomas · Lotes · Cenários de erro · Merchant · Registro e evidências**.
+A antiga aba única "API iFood" foi dividida em cinco páginas administrativas (menu lateral, prefixo **iFood ·**), todas compartilhando a mesma unidade selecionada e o mesmo catálogo lido:
+
+| Página | Para quê | O que traz |
+|---|---|---|
+| **Cardápio** | Consultar | Uma seção por categoria (ordem do iFood, vazias incluídas, categoria pausada sinalizada), produtos, preços, adicionais; pesquisa, categoria e situação. Criar/editar categorias e itens: bloco recolhido que reaproveita os formulários travados da homologação (abas Categorias e Itens e adicionais). |
+| **Disponibilidade** | Operar | Abas Indisponíveis / Disponíveis / Todos (a contagem é exatamente o nº de linhas da lista), filtros por categoria, tipo e motivo, e **Pausar/Reativar** na linha (produto e adicional). Colunas: produto, categoria, unidade, preço, situação com o motivo em português, ação. |
+| **Gestão da Loja** | Operar | Situação operacional e, no mesmo lugar, horários de funcionamento e interrupções (módulo Merchant, com as mesmas travas e confirmação). |
+| **Integrações** | Diagnosticar | Conexão, OAuth, loja liberada, **travas de segurança**, catálogos, diagnóstico da leitura, motivos agregados e a leitura técnica item a item (recolhida; IDs, status geral × canal e códigos do iFood). |
+| **Homologação iFood** | Homologar (somente administradores) | Painel completo da homologação do Catalog (abas abaixo), relógio, evidências e auditoria. |
+
+O painel de homologação tem as abas **Estado e travas · Categorias · Itens e adicionais · Preço e disponibilidade · Idiomas · Lotes · Cenários de erro · Merchant · Registro e evidências**. **Todos os cenários de homologação continuam nessa página**; Cardápio e Gestão da Loja apenas reaproveitam as abas Categorias/Itens e Merchant (mesmas rotas, travas e auditoria), e as operações feitas lá entram no mesmo registro de evidências.
+
+Detalhes técnicos (UUID, ID de auditoria, corpo enviado, códigos do iFood, tentativas de leitura) ficam **recolhidos** em "Detalhes técnicos" e só aparecem para a administração; o registro, a auditoria e a exportação das evidências foram preservados.
 
 - Um relógio com a **data e hora do computador** fica visível no painel (exigência dos vídeos).
 - Cada formulário mostra um cartão de resultado: sucesso, "não executado" (barrado pelo portal, com os campos) ou recusa do iFood (HTTP, código, mensagem).
@@ -84,7 +96,7 @@ Legenda de evidência: **V** = vídeo com data/hora do computador visível · **
 | ID | Requisito oficial | Funcionalidade implementada | Procedimento de teste (aba) | Evidência |
 |---|---|---|---|---|
 | M-01 | Autenticação e erro 401 (sem token/token inválido) | Token OAuth2 por requisição; 401 → renova o token 1× e repete; falha final vira erro claro | 401 forçado não é demonstrável pela tela (o portal sempre envia token válido): evidência = teste automatizado `test_expired_token_is_renewed_once_and_the_write_repeated` | Teste (confirmar com o analista se aceita) |
-| M-02 | `GET merchants` (page/size), `GET merchants/{id}`, `GET status` (OPEN/CLOSED) | Leituras já existentes da aba API iFood (lista de lojas, detalhes, status e interrupções da loja) | Selecionar a loja de teste e mostrar os dados/status carregados | V |
+| M-02 | `GET merchants` (page/size), `GET merchants/{id}`, `GET status` (OPEN/CLOSED) | Leituras já existentes (seletor de unidade e páginas Gestão da Loja/Integrações: lista de lojas, detalhes, status e interrupções da loja) | Selecionar a loja de teste e mostrar os dados/status carregados | V |
 | M-03 | Criar **interrupção** (`POST …/interruptions`, 201), duração ≤ 7 dias | `create_interruption`; datas convertidas para UTC; atalhos 1 h, 2 h, 24 h, 7 dias; limite de 7 dias validado | **Merchant → Criar interrupção** | V, J, A |
 | M-04 | Consultar interrupções (`GET`) e **remover** (`DELETE`, 204) | Lista da loja + botão remover (com confirmação) | **Merchant → Interrupções da loja** → Atualizar lista → remover | V, J, A |
 | M-05 | Interrupção sobreposta → 409 | Erro do iFood exibido como "Conflito no iFood (HTTP 409, código InterruptionOverlap)" | Criar duas interrupções no mesmo intervalo | V, J |
@@ -175,7 +187,7 @@ Testes de regressão com os formatos reais: `tests/test_ifood_availability_rule.
 | 5. Releitura | O cache da loja é invalidado pela escrita e o catálogo é relido (`refresh=True`); o item é classificado pela **mesma regra única** da listagem e dos indicadores. A listagem seguinte (mesmo catálogo) já vem desse resultado. |
 | 6. Desfecho | `confirmed` (confirmado e no estado pedido) · `unchanged` (já estava) · `blocked` (o iFood aceitou, mas o item **continua** indisponível: `remaining` traz código e motivo — categoria pausada, restrição, grupo pausado) · `not_confirmed` (a leitura posterior não confirmou em 2 s) · `unverified` (não foi possível ler o item ou reler o catálogo). Só `confirmed`/`unchanged` são sucesso; **HTTP 200 nunca basta**. Confirmação fora de 2 s continua `confirmed`, mas sinalizada ("fora do limite"). |
 
-**Tela (aba API iFood → Produtos e adicionais):** botão **Pausar/Reativar** por linha e por adicional, confirmação em português (nome, categoria, situação, canal quando há mais de um), cartão de resultado com o motivo que continua e a conferência. UUID, corpo enviado, tentativas de leitura e ID de auditoria ficam em **Detalhes técnicos (administração)**, recolhidos. Cada operação entra no registro de evidências (aba Homologação → Registro e evidências) com o ID de auditoria e a conferência. Os formulários antigos (Preço e disponibilidade) continuam intactos para os vídeos de homologação.
+**Tela (página Disponibilidade; o mesmo botão existe na leitura técnica de Integrações):** botão **Pausar/Reativar** por linha e por adicional, confirmação em português (nome, categoria, situação, canal quando há mais de um), cartão de resultado com o motivo que continua e a conferência. UUID, corpo enviado, tentativas de leitura e ID de auditoria ficam em **Detalhes técnicos (administração)**, recolhidos. Cada operação entra no registro de evidências (aba Homologação → Registro e evidências) com o ID de auditoria e a conferência. Os formulários antigos (Preço e disponibilidade) continuam intactos para os vídeos de homologação.
 
 Testes: `tests/test_ifood_availability_actions.py` (44) e `tests/js/ifood-availability.test.mjs` (14).
 
@@ -211,10 +223,11 @@ Antes de gravar, confirme com o Matheus qual será a loja de teste e que a flag 
 | Painel de disponibilidade (v3, formato real) | `tests/test_ifood_availability_rule.py` | caso reportado (UNAVAILABLE na raiz/DEFAULT fora de `unsellableItems`), raiz reativada com DEFAULT pausado, herança de contexto, categoria só com restrições, motivo desconhecido ≠ pausa manual, sem status = não verificado, IDs por item/produto/pizza e desencontros, adicionais (opção, grupo, sem status), indicadores = filtros = listagem, confirmação por categoria, invalidação do cache após escrita |
 | Pausar/reativar pela listagem (v4) | `tests/test_ifood_availability_actions.py` | causa raiz (reativação só pela raiz deixa o canal pausado), PATCH mínimo por canal (raiz + modificador, só raiz, só canal), nada enviado se já está no estado, categoria pausada / `ITEM_PAUSED` remanescente = `blocked` com o motivo, HTTP 200 sem confirmação = `not_confirmed`, propagação dentro/fora de 2 s, releitura que falha = `unverified`, adicionais (grupo pausado), todas as travas e validações sem tocar o iFood, auditoria sem segredo, rotas (admin, produção, confirmação) |
 | Interface (pausar/reativar) | `tests/js/ifood-availability.test.mjs` | pedido sem UUID/payload, ação do botão, canais, POST com cabeçalho de confirmação, desfecho (200 com restrição ≠ sucesso), erros claros, registro de evidências compartilhado, render (botões desabilitados sem escrita, adicional sem status, cartão com detalhes técnicos recolhidos/ocultáveis, confirmação sem UUID) |
+| Interface (páginas da Gestão iFood) | `tests/js/ifood-pages.test.mjs` | contagem das abas = linhas listadas (inclui "não verificado" como indisponível), categoria/pesquisa/tipo/motivo, categorias na ordem do iFood com as vazias, listagem sem UUID/código/payload à vista, detalhes técnicos recolhidos e só para administração, cardápio por categoria, Gestão da Loja, Integrações sem o roteiro de vídeos, Homologação com todos os cenários e exclusiva da administração, menu com as cinco páginas e os itens de monitoramento preservados |
 | Interface (leitura) | `tests/js/ifood-official.test.mjs` | contagens/filtros com a mesma regra, rótulos (motivo não informado, não verificado), status geral × canal, adicionais, renderização do caso reportado |
 | Interface | `tests/js/ifood-homologation.test.mjs` | cabeçalho de confirmação só nas escritas, corpos e parsers (item, grupos, contextos, lote, horários, datas UTC), mensagens de erro, andamento do lote, evidências (horário do computador, sem segredo), render dos formulários (escrita travada sem permissão), diálogo de confirmação e diagnóstico |
 
-Resultado da última execução (03/12/2026): **747 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **50 testes JS** passando; `vite build` sem erros. Comandos:
+Resultado da última execução (03/12/2026): **747 testes Python** (1 teste pré-existente de cache local foi excluído desta execução, sem relação com o iFood) e **62 testes JS** passando; `vite build` sem erros. Comandos:
 
 ```
 python -m pytest -q
@@ -247,4 +260,4 @@ Escrita (exigem as 5 travas + `X-Portal-Confirm-Write`): `POST …/catalogs/{cat
 
 Diagnóstico de leitura: `GET /api/ifood/official/merchants/{id}/catalog/diagnostics`.
 
-Arquivos principais: `backend/ifood_api/{homologation,catalog_model,routes_write,audit}.py` · `src/pages/IFoodHomologation{Panel,Forms}.jsx` · `src/utils/ifood-homologation.js`.
+Arquivos principais: `backend/ifood_api/{homologation,catalog_model,routes_write,audit}.py` · `src/pages/IFoodHomologation{Panel,Forms}.jsx` · `src/utils/ifood-homologation.js` · `backend/ifood_api/availability_ops.py` · páginas: `src/pages/ifood/IFood{Workspace,Menu,Availability,Store,Integrations,Homologation}*.jsx` · `src/components/ifood/{AvailabilityActions,AvailabilityTable,MenuByCategory}.jsx` · `src/utils/ifood-{availability,views,nav,oplog}.js`.

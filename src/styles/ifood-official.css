@@ -89,3 +89,16 @@ textarea.ifo-input{resize:vertical;min-height:60px}
 .ifo-act-ok{color:#047857}.ifo-act-warn{color:#92400e}.ifo-act-bad{color:#b42318}
 .ifo-result header .ifo-link{margin-left:auto}
 [data-theme="dark"] .ifo-act-ok{color:#6ee7b7}[data-theme="dark"] .ifo-act-warn{color:#fcd34d}[data-theme="dark"] .ifo-act-bad{color:#fda4af}
+
+/* Gestão iFood: páginas operacionais (unidade, filtros, cardápio por categoria, detalhes técnicos recolhidos) */
+.ifo-unitbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.ifo-unitbar label{font-size:12px;font-weight:800;color:#475467;text-transform:uppercase;letter-spacing:.04em}
+.ifo-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.ifo-toolbar input{flex:1 1 220px;min-width:180px}
+.ifo-inline{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:#475467}
+.ifo-menu{display:grid;gap:10px}.ifo-cat{border:1px solid #e4e7ec;border-radius:14px;padding:4px 14px 12px;background:#fff}
+.ifo-cat>summary{display:flex;flex-wrap:wrap;align-items:center;gap:10px;cursor:pointer;padding:10px 0}.ifo-cat-meta{font-size:12px;color:#667085}
+.ifo-tech{margin-top:6px;font-size:12px}.ifo-tech summary{cursor:pointer;color:#667085}.ifo-tech .ifo-dl{margin:6px 0 0}
+.ifo-reason-list{margin:4px 0 0 16px;padding:0;font-size:12px;color:#475467}.ifo-code-pill{margin-right:6px}
+.ifo-collapsible>summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;padding:4px 0}
+.ifo-embedded{border:0;box-shadow:none;padding:12px 0 0}
+[data-theme="dark"] .ifo-cat{background:var(--ih-card,#111827);border-color:var(--ih-border,#374151)}
+[data-theme="dark"] .ifo-unitbar label,[data-theme="dark"] .ifo-inline{color:var(--ih-sub,#9ca3af)}

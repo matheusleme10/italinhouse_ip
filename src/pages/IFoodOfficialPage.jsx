@@ -1,25 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  AVAILABILITY, AVAILABILITY_ORDER, DIAGNOSIS, SCOPE_LABEL, countByAvailability, describeError, filterItems, formatDuration,
-  formatPrice, ifoodApi, optionState, reasonsSourceLabel, statusLine, summarizeReasons,
-} from '../utils/ifood-official.js';
-import { IFoodHomologationPanel } from './IFoodHomologationPanel.jsx';
-import { ActionConfirm, ActionResultCard, RowAction, useAvailabilityActions } from '../components/ifood/AvailabilityActions.jsx';
+import { AVAILABILITY, AVAILABILITY_ORDER, DIAGNOSIS, SCOPE_LABEL, countByAvailability, formatDuration, formatPrice, optionState, reasonsSourceLabel, statusLine, summarizeReasons } from '../utils/ifood-official.js';
+import { RowAction } from '../components/ifood/AvailabilityActions.jsx';
+import { KindBadge } from '../components/ifood/AvailabilityTable.jsx';
 import { canActOnOption, targetFromItem, targetFromOption } from '../utils/ifood-availability.js';
-import { homologationApi } from '../utils/ifood-homologation.js';
+
+// Peças de apresentação da leitura técnica do iFood (conexão, loja, catálogos, diagnóstico, motivos e tabela por item). As páginas da
+// Gestão iFood (src/pages/ifood/*) as compõem; a navegação e o estado ficam em IFoodWorkspace. Nada aqui grava no banco.
+
+export { KindBadge };
 
 const MODE_LABEL = { read_only: 'somente leitura', homologation: 'homologação (escrita só na loja de teste)' };
-
-const KIND_FILTERS = [
-  ['unavailable', 'Indisponíveis e não verificados'], ['manual_pause', AVAILABILITY.manual_pause.label], ['temporary', AVAILABILITY.temporary.label],
-  ['restriction', AVAILABILITY.restriction.label], ['unexplained', AVAILABILITY.unexplained.label], ['unknown', AVAILABILITY.unknown.label],
-  ['available', 'Disponíveis'], ['all', 'Todos'],
-];
-
-export function KindBadge({ kind }) {
-  const meta = AVAILABILITY[kind] || { label: kind, tone: 'restriction' };
-  return <span className={`ifo-badge ifo-${meta.tone}`} title={meta.hint}>{meta.label}</span>;
-}
 
 function Status({ tone, children }) {
   return <span className={`ifo-dot ifo-dot-${tone}`}><i aria-hidden="true" />{children}</span>;
@@ -198,153 +187,5 @@ export function ItemsTable({ items, actions = null, scope = 'all' }) {
         </tr>
       ))}</tbody>
     </table></div>
-  );
-}
-
-// Administração da API oficial do iFood. A consulta (conexão, lojas, catálogo, disponibilidade) é somente leitura; as escritas
-// de homologação ficam no painel próprio (IFoodHomologationPanel), travadas no servidor para a loja de teste. Nada aqui grava no banco.
-export function IFoodOfficialPage() {
-  const [status, setStatus] = useState(null);
-  const [auth, setAuth] = useState(null);
-  const [merchants, setMerchants] = useState(null);
-  const [merchantId, setMerchantId] = useState('');
-  const [overview, setOverview] = useState(null);
-  const [catalogs, setCatalogs] = useState(null);
-  const [catalogId, setCatalogId] = useState('');
-  const [snapshot, setSnapshot] = useState(null);
-  const [errors, setErrors] = useState({});
-  const [busy, setBusy] = useState({});
-  const [kind, setKind] = useState('unavailable');
-  const [query, setQuery] = useState('');
-  const [report, setReport] = useState(null);
-
-  const setErr = (key, value) => setErrors((prev) => ({ ...prev, [key]: value }));
-  const setBusyKey = (key, value) => setBusy((prev) => ({ ...prev, [key]: value }));
-
-  const connect = useCallback(async (force = false) => {
-    setBusyKey('connect', true);
-    setErr('status', ''); setErr('auth', ''); setErr('merchants', '');
-    const st = await ifoodApi.status();
-    if (st.ok) setStatus(st.data); else setErr('status', describeError(st));
-    if (st.ok && st.data.configured) {
-      const a = await ifoodApi.authCheck(force);
-      if (a.ok) setAuth({ ok: true, expiresIn: a.data.expiresIn }); else { setAuth({ ok: false, message: describeError(a) }); }
-      if (a.ok) {
-        const m = await ifoodApi.merchants();
-        if (m.ok) {
-          setMerchants(m.data.merchants || []);
-          setMerchantId((current) => current || (m.data.merchants?.[0]?.id ?? ''));
-        } else setErr('merchants', describeError(m));
-      }
-    }
-    setBusyKey('connect', false);
-  }, []);
-  useEffect(() => { connect(false); }, [connect]);
-
-  useEffect(() => {
-    if (!merchantId) return undefined;
-    let alive = true;
-    setOverview(null); setCatalogs(null); setSnapshot(null); setCatalogId(''); setReport(null); setErr('overview', ''); setErr('catalogs', '');
-    ifoodApi.merchant(merchantId).then((r) => { if (alive) { if (r.ok) setOverview(r.data); else setErr('overview', describeError(r)); } });
-    ifoodApi.catalogs(merchantId).then((r) => { if (alive) { if (r.ok) setCatalogs(r.data.catalogs || []); else setErr('catalogs', describeError(r)); } });
-    return () => { alive = false; };
-  }, [merchantId]);
-
-  const loadCatalog = useCallback(async (id = catalogId, refresh = false) => {
-    if (!merchantId) return;
-    setBusyKey('catalog', true); setErr('catalog', '');
-    const r = await ifoodApi.catalog(merchantId, { catalogId: id || undefined, refresh });
-    if (r.ok) { setSnapshot(r.data); setCatalogId(r.data.catalog?.catalogId || id || ''); } else setErr('catalog', describeError(r));
-    setBusyKey('catalog', false);
-  }, [merchantId, catalogId]);
-
-  const diagnose = useCallback(async () => {
-    if (!merchantId) return;
-    setBusyKey('diagnose', true); setErr('diagnose', '');
-    const r = await ifoodApi.diagnostics(merchantId, catalogId || undefined);
-    if (r.ok) setReport(r.data); else setErr('diagnose', describeError(r));
-    setBusyKey('diagnose', false);
-  }, [merchantId, catalogId]);
-
-  // Travas de escrita (só informativo: o servidor revalida tudo a cada operação). Sem escrita liberada, os botões ficam desabilitados.
-  const [guard, setGuard] = useState(null);
-  useEffect(() => {
-    if (!merchantId) return undefined;
-    let alive = true;
-    setGuard(null);
-    homologationApi.status(merchantId).then((r) => { if (alive) setGuard(r.ok ? r.data : null); });
-    return () => { alive = false; };
-  }, [merchantId]);
-  const [scope, setScope] = useState('all');
-  const actions = useAvailabilityActions({ merchantId, catalogId, canWrite: guard?.canWrite, reload: () => loadCatalog(catalogId, false) });
-
-  const selected = useMemo(() => (merchants || []).find((m) => m.id === merchantId) || null, [merchants, merchantId]);
-  const visible = useMemo(() => filterItems(snapshot?.items || [], { kind, query }), [snapshot, kind, query]);
-  const anyError = Object.values(errors).filter(Boolean);
-
-  return (
-    <section className="access-page ifo-page">
-      <header className="access-hero">
-        <div>
-          <span className="eyebrow">INTEGRAÇÃO</span>
-          <h1>API oficial do iFood</h1>
-          <p>Diagnóstico de conexão, catálogo e disponibilidade. Os dados do portal continuam vindo do PostgreSQL; esta tela apenas consulta o iFood.</p>
-        </div>
-        <button type="button" onClick={() => connect(true)} disabled={busy.connect}>{busy.connect ? 'Verificando…' : 'Testar conexão novamente'}</button>
-      </header>
-
-      {status?.writesEnabled
-        ? <div className="av2-banner" role="status"><strong>Modo homologação.</strong> As escritas no iFood estão habilitadas somente para a loja de teste (nunca em produção). Cada operação pede confirmação explícita e fica auditada; as demais lojas continuam somente leitura.</div>
-        : <div className="av2-banner" role="status"><strong>Modo somente leitura.</strong> Nenhuma operação de escrita no iFood está habilitada neste ambiente: não é possível criar, pausar, reativar nem editar itens por aqui.</div>}
-      {anyError.map((message) => <div key={message} className="identity-error" role="alert">{message}</div>)}
-
-      <ConnectionCards status={status} auth={auth} merchants={merchants} selected={selected} />
-
-      {merchants && merchants.length > 0 && (
-        <section className="access-table-card ifo-block">
-          <header className="access-section-heading"><div><h2>Loja</h2><p>Lojas autorizadas ao aplicativo{status?.restrictedToAllowlist ? ' (filtradas pela lista liberada)' : ''}</p></div></header>
-          <select className="ifo-select" value={merchantId} onChange={(event) => setMerchantId(event.target.value)} aria-label="Loja">
-            {merchants.map((m) => <option key={m.id} value={m.id}>{m.name} — {m.id}</option>)}
-          </select>
-        </section>
-      )}
-
-      <MerchantPanel overview={overview} />
-      <CatalogsPanel catalogs={catalogs} selectedId={catalogId} onSelect={(id) => loadCatalog(id, false)} />
-
-      {merchantId && catalogs && (
-        <div className="ifo-actions">
-          <button type="button" className="ifo-primary" onClick={() => loadCatalog(catalogId, false)} disabled={busy.catalog}>{busy.catalog ? 'Consultando o iFood…' : snapshot ? 'Recarregar catálogo' : 'Carregar produtos, adicionais e disponibilidade'}</button>
-          {snapshot && <button type="button" className="ifo-link" onClick={() => loadCatalog(catalogId, true)} disabled={busy.catalog}>Ignorar cache (nova consulta)</button>}
-          <button type="button" className="ifo-secondary" onClick={diagnose} disabled={busy.diagnose}>{busy.diagnose ? 'Diagnosticando…' : 'Diagnosticar leitura do catálogo'}</button>
-          {snapshot?.cached && <small className="ifo-muted">Resultado em cache de poucos segundos.</small>}
-        </div>
-      )}
-      {snapshot?.warnings?.length > 0 && <div className="av2-banner" role="status">{snapshot.warnings.join(' · ')}</div>}
-      <DiagnosisBanner diagnosis={snapshot?.diagnosis} />
-      <DiagnosticsPanel report={report} />
-
-      {merchantId && catalogs && status?.configured && (
-        <IFoodHomologationPanel merchantId={merchantId} merchantName={selected?.name} catalogs={catalogs} catalogId={catalogId} snapshot={snapshot}
-          onReloadCatalog={() => loadCatalog(catalogId, true)} />
-      )}
-
-      {snapshot && (
-        <>
-          <ReasonsSummary snapshot={snapshot} />
-          <section className="access-table-card ifo-block">
-            <header className="access-section-heading"><div><h2>Produtos e adicionais</h2><p>{visible.length} de {snapshot.items.length} item(ns)</p></div></header>
-            {guard && !guard.canWrite && <p className="ifo-muted">Pausar e reativar estão bloqueados neste ambiente: {guard.blockers?.[0] || 'escritas não liberadas'}</p>}
-            <ActionResultCard actions={actions} />
-            <div className="av2-tabs ifo-filters" role="tablist" aria-label="Filtro por situação">
-              {KIND_FILTERS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={kind === id} className={kind === id ? 'active' : ''} onClick={() => setKind(id)}>{label}</button>)}
-            </div>
-            <div className="access-toolbar"><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Pesquisar item, categoria ou código de motivo…" aria-label="Pesquisar" /></div>
-            <ItemsTable items={visible} actions={actions} scope={scope} />
-            <ActionConfirm actions={actions} merchantName={selected?.name} snapshot={snapshot} scope={scope} onScope={setScope} />
-          </section>
-        </>
-      )}
-    </section>
   );
 }

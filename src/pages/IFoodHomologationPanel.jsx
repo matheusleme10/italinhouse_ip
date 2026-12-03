@@ -19,7 +19,7 @@ function Clock() {
   return <span className="ifo-clock" title="Data e hora do computador (aparecem nos vídeos de homologação)">Relógio: {now}</span>;
 }
 
-export function GuardTab({ guard, error, onRefresh }) {
+export function GuardTab({ guard, error, onRefresh, showScript = true }) {
   if (error) return <div className="identity-error" role="alert">{error}</div>;
   if (!guard) return <p className="ifo-muted">Verificando as travas de segurança…</p>;
   const stageOk = guard.stage === 'preview' || guard.stage === 'development';
@@ -42,7 +42,7 @@ export function GuardTab({ guard, error, onRefresh }) {
         ))}</tbody>
       </table></div>
       <div className="ifo-row"><button type="button" className="ifo-secondary" onClick={onRefresh}>Reverificar travas</button></div>
-      <details open>
+      {showScript && <details open>
         <summary>Roteiro sugerido para gravar os vídeos</summary>
         <ol className="ifo-muted">
           <li>Categorias: criar e atualizar uma categoria.</li>
@@ -53,7 +53,7 @@ export function GuardTab({ guard, error, onRefresh }) {
           <li>Cenários de erro e validações locais; depois o módulo Merchant (interrupções e horários).</li>
           <li>Mantenha o relógio do computador visível e baixe as evidências ao final.</li>
         </ol>
-      </details>
+      </details>}
     </div>
   );
 }
@@ -133,12 +133,16 @@ export function LogTab({ log, onClear, onDownload }) {
   );
 }
 
-export function IFoodHomologationPanel({ merchantId, merchantName, catalogs, catalogId, snapshot, onReloadCatalog }) {
+// `sections` limita as abas (padrão: todas, a página Homologação iFood). `embedded` usa o painel dentro de outra página (Cardápio, Gestão
+// da Loja): sem relógio nem atalho para as travas, mas com as mesmas travas, confirmação explícita, auditoria e registro de evidências.
+export function IFoodHomologationPanel({ merchantId, merchantName, catalogs, catalogId, snapshot, onReloadCatalog, sections = null, embedded = false, title = '' }) {
+  const tabs = useMemo(() => (sections ? TABS.filter(([id]) => sections.includes(id)) : TABS), [sections]);
+  const firstTab = tabs[0]?.[0] || 'estado';
   const [guard, setGuard] = useState(null);
   const [guardError, setGuardError] = useState('');
-  const [tab, setTab] = useState('estado');
-  const [visited, setVisited] = useState(() => new Set(['estado']));
-  const log = useSyncExternalStore(oplog.subscribe, oplog.list);          // compartilhado com a tela de Disponibilidade
+  const [tab, setTab] = useState(firstTab);
+  const [visited, setVisited] = useState(() => new Set([firstTab]));
+  const log = useSyncExternalStore(oplog.subscribe, oplog.list, oplog.list);          // compartilhado com a tela de Disponibilidade
   const [results, setResults] = useState({});
   const [pending, setPending] = useState(null);
   const [running, setRunning] = useState('');
@@ -201,17 +205,19 @@ export function IFoodHomologationPanel({ merchantId, merchantName, catalogs, cat
   };
 
   return (
-    <section className="access-table-card ifo-block ifo-homolog" aria-label="Homologação do Catalog">
+    <section className={`access-table-card ifo-block ifo-homolog${embedded ? ' ifo-embedded' : ''}`} aria-label={embedded ? title || 'Operações do iFood' : 'Homologação do Catalog'}>
       <header className="access-section-heading">
-        <div><h2>Homologação do Catalog (loja de teste)</h2><p>{merchantName || 'Loja'} · <code>{merchantId}</code></p></div>
-        <div className="ifo-row"><Clock /><button type="button" className="ifo-secondary" onClick={onReloadCatalog}>Atualizar catálogo carregado</button></div>
+        <div><h2>{title || 'Homologação do Catalog (loja de teste)'}</h2><p>{merchantName || 'Loja'}{embedded ? '' : <> · <code>{merchantId}</code></>}</p></div>
+        <div className="ifo-row">{!embedded && <Clock />}<button type="button" className="ifo-secondary" onClick={onReloadCatalog}>Atualizar catálogo carregado</button></div>
       </header>
-      {guard && !guard.canWrite && <div className="ifo-result ifo-result-bad" role="alert"><strong>Escritas bloqueadas neste momento.</strong> {guard.blockers[0]} <button type="button" className="ifo-link" onClick={() => select('estado')}>Ver todas as travas</button></div>}
+      {guard && !guard.canWrite && <div className="ifo-result ifo-result-bad" role="alert"><strong>Escritas bloqueadas neste momento.</strong> {guard.blockers[0]} {!embedded && <button type="button" className="ifo-link" onClick={() => select('estado')}>Ver todas as travas</button>}</div>}
       {running && <div className="av2-banner" role="status">Executando no iFood: {running}…</div>}
-      <div className="av2-tabs ifo-filters" role="tablist" aria-label="Seções da homologação">
-        {TABS.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => select(id)}>{label}</button>)}
-      </div>
-      {TABS.map(([id]) => (visited.has(id) ? <div key={id} hidden={tab !== id} role="tabpanel">{content[id]}</div> : null))}
+      {tabs.length > 1 && (
+        <div className="av2-tabs ifo-filters" role="tablist" aria-label="Seções da homologação">
+          {tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => select(id)}>{label}</button>)}
+        </div>
+      )}
+      {tabs.map(([id]) => (visited.has(id) ? <div key={id} hidden={tab !== id} role="tabpanel">{content[id]}</div> : null))}
       {pending && <ConfirmDialog spec={pending} merchantName={merchantName} merchantId={merchantId} onConfirm={confirm} onCancel={() => setPending(null)} />}
     </section>
   );
