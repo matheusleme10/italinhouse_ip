@@ -1,46 +1,27 @@
 import { useState, useMemo } from 'react';
 import { C } from '../constants.js';
 import { Card } from '../components/ui/Card.jsx';
+import { Kpi } from '../components/ui/Kpi.jsx';
 import { Ic } from '../components/ui/Icon.jsx';
 import { Pill } from '../components/ui/Pill.jsx';
+import { EmptyState } from '../components/ui/EmptyState.jsx';
+import { PageHeader } from '../components/ui/PageHeader.jsx';
 import { brl, formatDateBR } from '../utils/format.js';
 import { buildStoreMetrics } from '../utils/analytics.js';
 import { isSameStore } from '../utils/stores.js';
 
-// ─── helpers ─────────────────────────────────────────────────────────────────
-
-function medalColor(rank) {
-  if (rank === 1) return { bg: '#FFF8DC', color: '#B8860B', border: '#F0C040' }; // ouro
-  if (rank === 2) return { bg: '#F5F5F5', color: '#808080', border: '#C0C0C0' }; // prata
-  if (rank === 3) return { bg: '#FFF0E8', color: '#CD7F32', border: '#CD7F32' }; // bronze
-  return { bg: C.bg, color: C.muted, border: C.border };
-}
-
 function SortIcon({ col, sortCol, sortDir }) {
-  if (sortCol !== col)
-    return <span style={{ color: C.border, fontSize: 10 }}>⇅</span>;
-  return <span style={{ color: C.red, fontSize: 10 }}>{sortDir === 'asc' ? '▲' : '▼'}</span>;
+  if (sortCol !== col) return <span style={{ color: 'var(--text-faint)', fontSize: 10 }}>⇅</span>;
+  return <span style={{ color: 'var(--portal-accent)', fontSize: 10 }}>{sortDir === 'asc' ? '▲' : '▼'}</span>;
 }
 
 function Th({ col, label, sortCol, sortDir, onSort, right = false }) {
+  const active = sortCol === col;
   return (
     <th
       onClick={() => onSort(col)}
-      style={{
-        padding: '10px 12px',
-        textAlign: right ? 'right' : 'left',
-        color: sortCol === col ? C.red : C.muted,
-        fontWeight: 700,
-        fontSize: 11,
-        whiteSpace: 'nowrap',
-        cursor: 'pointer',
-        userSelect: 'none',
-        background: C.bg,
-        borderBottom: `2px solid ${sortCol === col ? C.red : C.border}`,
-        position: 'sticky',
-        top: 0,
-        zIndex: 3,
-      }}
+      className={active ? 'is-sorted' : ''}
+      style={{ textAlign: right ? 'right' : 'left', cursor: 'pointer', userSelect: 'none' }}
     >
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
         {label}
@@ -50,58 +31,33 @@ function Th({ col, label, sortCol, sortDir, onSort, right = false }) {
   );
 }
 
-// ─── Empty ────────────────────────────────────────────────────────────────────
-
-function Empty() {
-  return (
-    <div style={{ textAlign: 'center', padding: '60px 20px', color: C.muted }}>
-      <Ic n="upload" s={48} c={C.border} />
-      <div style={{ marginTop: 14, fontWeight: 600, fontSize: 15 }}>
-        Nenhum dado carregado
-      </div>
-      <div style={{ fontSize: 13, marginTop: 6 }}>
-        Vá para Admin e importe seu arquivo CSV ou XLSX
-      </div>
-    </div>
-  );
-}
-
-// ─── Main ─────────────────────────────────────────────────────────────────────
-
 export function RankPage({ today, periodFrom, periodTo, showFinancials = false, selectedStore = '' }) {
-  const [search,  setSearch]  = useState('');
+  const [search, setSearch] = useState('');
   const [sortCol, setSortCol] = useState('rank');
   const [sortDir, setSortDir] = useState('asc');
-  const [filter,  setFilter]  = useState('todos'); // todos | critico | atencao | ok | abaixo
+  const [filter, setFilter] = useState('todos');
 
-  // ── Calcular estatísticas por franquia ──────────────────────────────────────
   const { rows, mediaRede } = useMemo(() => {
     const entries = buildStoreMetrics(today);
-
     const mediaRede = Math.round(
       entries.reduce((s, e) => s + e.disponib, 0) / (entries.length || 1)
     );
-
-    // Atribui ranking: 1 = melhor disponibilidade
     const sorted = [...entries].sort((a, b) => b.disponib - a.disponib);
     sorted.forEach((e, i) => { e.rank = i + 1; });
-
     return { rows: entries, mediaRede };
   }, [today]);
 
-  // ── Filtrar por busca + status ──────────────────────────────────────────────
   const filtered = useMemo(() => {
     return rows.filter((r) => {
       if (!r.loja.toLowerCase().includes(search.toLowerCase())) return false;
       if (filter === 'critico') return r.disponib < 60;
       if (filter === 'atencao') return r.disponib >= 60 && r.disponib < 80;
-      if (filter === 'ok')      return r.disponib >= 80;
-      if (filter === 'abaixo')  return r.disponib < mediaRede;
+      if (filter === 'ok') return r.disponib >= 80;
+      if (filter === 'abaixo') return r.disponib < mediaRede;
       return true;
     });
   }, [rows, search, filter, mediaRede]);
 
-  // ── Ordenar ─────────────────────────────────────────────────────────────────
   const sorted = useMemo(() => {
     const mult = sortDir === 'asc' ? 1 : -1;
     return [...filtered].sort((a, b) => {
@@ -116,78 +72,52 @@ export function RankPage({ today, periodFrom, periodTo, showFinancials = false, 
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortCol(col);
-      // Ordenação padrão: ranking e disponib = asc, valores = desc
       setSortDir(['rank', 'loja'].includes(col) ? 'asc' : 'desc');
     }
   }
 
-  // ── KPIs de resumo ──────────────────────────────────────────────────────────
-  const totalRisco    = rows.reduce((s, r) => s + r.risco, 0);
-  const abaixoMedia   = rows.filter((r) => r.disponib < mediaRede).length;
-  const criticas      = rows.filter((r) => r.disponib < 60).length;
+  const totalRisco = rows.reduce((s, r) => s + r.risco, 0);
+  const abaixoMedia = rows.filter((r) => r.disponib < mediaRede).length;
+  const criticas = rows.filter((r) => r.disponib < 60).length;
   const selectedMetric = rows.find((row) => isSameStore(row.loja, selectedStore));
   const visibleRows = sorted;
 
-  const chipStyle = (active) => ({
-    padding: '5px 11px',
-    borderRadius: 20,
-    border: 'none',
-    cursor: 'pointer',
-    fontSize: 11,
-    fontWeight: 700,
-    fontFamily: 'inherit',
-    background: active ? C.red : C.bg,
-    color: active ? 'white' : C.muted,
-    whiteSpace: 'nowrap',
-  });
-
-  if (!today.length) return <Empty />;
+  if (!today.length) {
+    return (
+      <Card>
+        <EmptyState
+          icon="upload"
+          title="Nenhum dado carregado"
+          description="Importe o arquivo CSV ou XLSX em Atualizar Dados para consultar o ranking de disponibilidade."
+        />
+      </Card>
+    );
+  }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-
-      {/* Cabeçalho + período */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '7px 13px',
-          background: C.blueL,
-          borderRadius: 10,
-          border: `1px solid ${C.blueM}`,
-          fontSize: 12,
-          color: C.blue,
-          fontWeight: 600,
-          alignSelf: 'flex-start',
-          flexWrap: 'wrap',
-        }}
-      >
-        <Ic n="trophy" s={13} c={C.blue} />
-        Ranking de Franquias
-        {periodFrom && periodTo && periodFrom !== periodTo
-          ? <><b>&nbsp;·&nbsp;{formatDateBR(periodFrom)}</b> até <b>{formatDateBR(periodTo)}</b></>
-          : <>&nbsp;·&nbsp;Dados de: <b>{periodTo || 'todos'}</b></>
+    <div className="network-page">
+      <PageHeader
+        eyebrow="DESEMPENHO COMPARATIVO"
+        title="Ranking de Franquias"
+        description="Compare a disponibilidade entre unidades e acompanhe a distância em relação à média da rede."
+        meta={
+          <span className="ui-meta-pill">
+            <Ic n="trophy" s={13} c={C.blue} />
+            {periodFrom && periodTo && periodFrom !== periodTo
+              ? <><strong>{formatDateBR(periodFrom)}</strong> a <strong>{formatDateBR(periodTo)}</strong></>
+              : <>Dados de <strong>{periodTo ? formatDateBR(periodTo) : 'todos'}</strong></>
+            }
+            <span>· {rows.length} unidades</span>
+          </span>
         }
-        &nbsp;·&nbsp; {rows.length} franquias
-      </div>
+      />
 
-      {/* KPIs rápidos */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 10 }}>
-        {[
-          ['Média da Rede', `${mediaRede}%`,    C.blue,   C.blueL],
-          ['Franquias',      rows.length,         C.teal,   C.tealL],
-          ['Abaixo da Média', abaixoMedia,        C.amber,  C.amberL],
-          ['Críticas (<60%)', criticas,           C.red,    C.redL],
-          ...(showFinancials ? [['Receita Pausada', brl(totalRisco), C.orange, C.orangeL]] : []),
-        ].map(([l, v, c, bg]) => (
-          <div key={l} style={{ background: bg, borderRadius: 10, padding: '10px 13px' }}>
-            <div style={{ fontSize: String(v).length > 9 ? 13 : 20, fontWeight: 900, color: c }}>
-              {v}
-            </div>
-            <div style={{ fontSize: 10, color: C.muted, marginTop: 2 }}>{l}</div>
-          </div>
-        ))}
+      <div className="rank-summary-grid">
+        <Kpi label="Média da Rede" value={`${mediaRede}%`} icon="trophy" accent={C.blue} accentBg={C.blueL} />
+        <Kpi label="Unidades avaliadas" value={rows.length} icon="store" accent={C.teal} accentBg={C.tealL} />
+        <Kpi label="Abaixo da Média" value={abaixoMedia} icon="dn" accent={C.amber} accentBg={C.amberL} />
+        <Kpi label="Críticas (<60%)" value={criticas} icon="alert" accent={C.red} accentBg={C.redL} />
+        {showFinancials && <Kpi label="Receita Pausada" value={brl(totalRisco)} icon="money" accent={C.orange} accentBg={C.orangeL} small />}
       </div>
 
       {selectedMetric && (
@@ -201,183 +131,100 @@ export function RankPage({ today, periodFrom, periodTo, showFinancials = false, 
         </div>
       )}
 
-      {/* Tabela */}
       <Card style={{ padding: 0, overflow: 'hidden' }}>
-
-        {/* Barra de busca + filtros */}
-        <div
-          style={{
-            display: 'flex',
-            gap: 8,
-            padding: '12px 14px',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            borderBottom: `1px solid ${C.border}`,
-          }}
-        >
-          {/* Search */}
-          <div style={{ position: 'relative', flex: '1 1 180px' }}>
-            <div style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)' }}>
-              <Ic n="search" s={13} c={C.muted} />
-            </div>
+        <div className="rank-toolbar">
+          <div className="rank-search-wrap">
+            <span className="rank-search-icon"><Ic n="search" s={13} c={C.muted} /></span>
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar franquia..."
-              style={{
-                width: '100%',
-                padding: '7px 10px 7px 28px',
-                borderRadius: 8,
-                border: `1px solid ${C.border}`,
-                fontSize: 12,
-                outline: 'none',
-                fontFamily: 'inherit',
-              }}
+              aria-label="Buscar franquia"
             />
           </div>
 
-          {/* Filtros rápidos */}
-          {[
-            ['todos',   'Todas'],
-            ['ok',      '✓ OK'],
-            ['atencao', '🟡 Atenção'],
-            ['critico', '⚠ Crítico'],
-            ['abaixo',  '↓ Abaixo da Média'],
-          ].map(([v, l]) => (
-            <button key={v} style={chipStyle(filter === v)} onClick={() => setFilter(v)}>
-              {l}
-            </button>
-          ))}
+          <div className="ui-segmented" role="group" aria-label="Filtrar por desempenho">
+            {[
+              ['todos', 'Todas'],
+              ['ok', 'OK (≥80%)'],
+              ['atencao', 'Atenção'],
+              ['critico', 'Crítico'],
+              ['abaixo', 'Abaixo da Média'],
+            ].map(([v, l]) => (
+              <button key={v} type="button" className={filter === v ? 'active' : ''} onClick={() => setFilter(v)}>
+                {l}
+              </button>
+            ))}
+          </div>
 
-          <span style={{ fontSize: 11, color: C.muted, marginLeft: 'auto' }}>
-            {sorted.length} de {rows.length} franquias
+          <span className="tabular-nums" style={{ fontSize: 12, color: C.muted, marginLeft: 'auto', fontWeight: 600 }}>
+            {sorted.length} de {rows.length} unidades
           </span>
         </div>
 
-        {/* Tabela propriamente dita */}
         <div className="ranking-table-scroll">
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <table className="rank-table">
             <thead>
               <tr>
-                <Th col="rank"     label="Ranking"          sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} />
-                <Th col="loja"     label="Franquia"         sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} />
-                <Th col="disponib" label="Disponibilidade"  sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} right />
-                <Th col="a"        label="Ativos"           sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} right />
-                <Th col="p"        label="Pausados"         sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} right />
+                <Th col="rank" label="Posição" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} />
+                <Th col="loja" label="Franquia" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} />
+                <Th col="disponib" label="Disponibilidade" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} right />
+                <Th col="a" label="Ativos" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} right />
+                <Th col="p" label="Pausados" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} right />
                 {showFinancials && <Th col="risco" label="Receita Pausada" sortCol={sortCol} sortDir={sortDir} onSort={toggleSort} right />}
-                <th style={{ padding: '10px 12px', textAlign: 'center', color: C.muted, fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap', background: C.bg, borderBottom: `2px solid ${C.border}`, position: 'sticky', top: 0, zIndex: 3 }}>
-                  vs. Média da Rede
-                </th>
+                <th style={{ textAlign: 'center' }}>vs. Média da Rede</th>
               </tr>
             </thead>
             <tbody>
               {visibleRows.map((r) => {
-                const medal    = medalColor(r.rank);
-                const vsRede   = r.disponib - mediaRede;
-                const abaixo   = vsRede < 0;
+                const vsRede = r.disponib - mediaRede;
+                const abaixo = vsRede < 0;
                 const dispColor = r.disponib >= 80 ? C.green : r.disponib >= 60 ? C.amber : C.red;
-                const dispBg    = r.disponib >= 80 ? C.greenL : r.disponib >= 60 ? C.amberL : C.redL;
+                const dispBg = r.disponib >= 80 ? C.greenL : r.disponib >= 60 ? C.amberL : C.redL;
                 const isSelected = selectedMetric && isSameStore(selectedMetric.loja, r.loja);
 
                 return (
-                  <tr
-                    key={r.loja}
-                    className={isSelected ? 'ranking-row-selected' : ''}
-                    style={{
-                      borderTop: `1px solid ${C.border}`,
-                      transition: 'background .1s',
-                    }}
-                    onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.background = C.bg; }}
-                    onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.background = 'transparent'; }}
-                  >
-                    {/* Ranking */}
-                    <td style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>
-                      <div
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          width: 30,
-                          height: 30,
-                          borderRadius: 8,
-                          background: medal.bg,
-                          border: `1.5px solid ${medal.border}`,
-                          fontWeight: 900,
-                          fontSize: 13,
-                          color: medal.color,
-                        }}
-                      >
-                        {r.rank <= 3 ? ['🥇','🥈','🥉'][r.rank - 1] : `#${r.rank}`}
-                      </div>
-                    </td>
-
-                    {/* Franquia */}
-                    <td style={{ padding: '10px 12px', fontWeight: 600, fontSize: 13, color: C.text, minWidth: 160 }}>
-                      {r.loja} {isSelected && <Pill color={C.red} bg={C.redL} s={9}>Sua unidade</Pill>}
-                    </td>
-
-                    {/* Disponibilidade */}
-                    <td style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <span
-                        style={{
-                          display: 'inline-block',
-                          padding: '3px 10px',
-                          borderRadius: 20,
-                          background: dispBg,
-                          color: dispColor,
-                          fontWeight: 900,
-                          fontSize: 13,
-                          minWidth: 52,
-                          textAlign: 'center',
-                        }}
-                      >
-                        {r.disponib}%
+                  <tr key={r.loja} className={isSelected ? 'ranking-row-selected' : ''}>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <span className={`rank-medal${r.rank <= 3 ? ` is-${r.rank}` : ''}`}>
+                        #{r.rank}
                       </span>
                     </td>
 
-                    {/* Ativos */}
-                    <td style={{ padding: '10px 12px', textAlign: 'right', color: C.green, fontWeight: 700, fontSize: 13 }}>
-                      {r.a}
+                    <td style={{ fontWeight: 600, color: C.text, minWidth: 180 }}>
+                      <span>{r.loja}</span>{' '}
+                      {isSelected && <Pill color="var(--portal-accent)" bg="var(--portal-accent-soft)" s={10}>Sua unidade</Pill>}
                     </td>
 
-                    {/* Pausados */}
-                    <td style={{ padding: '10px 12px', textAlign: 'right', color: r.p > 0 ? C.red : C.muted, fontWeight: 700, fontSize: 13 }}>
-                      {r.p}
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <span className="rank-avail-cell">
+                        <span className="rank-avail-bar" aria-hidden="true">
+                          <span style={{ display: 'block', height: '100%', width: `${r.disponib}%`, background: dispColor, borderRadius: 99 }} />
+                        </span>
+                        <Pill color={dispColor} bg={dispBg} s={12}>{r.disponib}%</Pill>
+                      </span>
                     </td>
 
-                    {/* Receita Pausada */}
-                    {showFinancials && <td style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      {r.risco > 0 ? (
-                        <span style={{ color: C.orange, fontWeight: 700, fontSize: 12 }}>
-                          {brl(r.risco)}
-                        </span>
-                      ) : (
-                        <span style={{ color: C.muted, fontSize: 12 }}>—</span>
-                      )}
-                    </td>}
+                    <td style={{ textAlign: 'right', color: C.green, fontWeight: 700 }}>{r.a}</td>
 
-                    {/* vs. Média da Rede */}
-                    <td style={{ padding: '10px 12px', textAlign: 'center', whiteSpace: 'nowrap' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
-                        <span
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 3,
-                            padding: '3px 9px',
-                            borderRadius: 20,
-                            background: abaixo ? C.redL : C.greenL,
-                            color: abaixo ? C.red : C.green,
-                            fontWeight: 700,
-                            fontSize: 11,
-                          }}
-                        >
-                          {abaixo ? '▼' : '▲'}
-                          {Math.abs(vsRede)}%
-                        </span>
-                        {abaixo && (
-                          <Pill color={C.red} bg={C.redL} s={10}>Abaixo</Pill>
+                    <td style={{ textAlign: 'right', color: r.p > 0 ? C.red : C.muted, fontWeight: 700 }}>{r.p}</td>
+
+                    {showFinancials && (
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        {r.risco > 0 ? (
+                          <span style={{ color: C.orange, fontWeight: 700 }}>{brl(r.risco)}</span>
+                        ) : (
+                          <span style={{ color: C.muted }}>—</span>
                         )}
+                      </td>
+                    )}
+
+                    <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Pill color={abaixo ? C.red : C.green} bg={abaixo ? C.redL : C.greenL} s={11}>
+                          {abaixo ? '▼' : '▲'} {Math.abs(vsRede)}%
+                        </Pill>
+                        {abaixo && <Pill color={C.red} bg={C.redL} s={10}>Abaixo</Pill>}
                       </div>
                     </td>
                   </tr>
@@ -386,10 +233,7 @@ export function RankPage({ today, periodFrom, periodTo, showFinancials = false, 
 
               {sorted.length === 0 && (
                 <tr>
-                  <td
-                    colSpan={showFinancials ? 7 : 6}
-                    style={{ textAlign: 'center', padding: '32px 20px', color: C.muted, fontSize: 13 }}
-                  >
+                  <td colSpan={showFinancials ? 7 : 6} style={{ textAlign: 'center', padding: '32px 20px', color: C.muted }}>
                     Nenhuma franquia encontrada com os filtros selecionados.
                   </td>
                 </tr>
@@ -398,33 +242,19 @@ export function RankPage({ today, periodFrom, periodTo, showFinancials = false, 
           </table>
         </div>
 
-        {/* Legenda */}
-        <div
-          style={{
-            display: 'flex',
-            gap: 16,
-            padding: '10px 14px',
-            borderTop: `1px solid ${C.border}`,
-            background: C.bg,
-            flexWrap: 'wrap',
-          }}
-        >
-          <span style={{ fontSize: 10, color: C.muted }}>
-            Média da rede: <b style={{ color: C.blue }}>{mediaRede}%</b>
-          </span>
+        <div className="rank-legend">
+          <span>Média da rede: <b style={{ color: C.blue }}>{mediaRede}%</b></span>
           {[
             [C.green, '≥ 80% — OK'],
-            [C.amber,  '60–79% — Atenção'],
-            [C.red,    '< 60% — Crítico'],
+            [C.amber, '60–79% — Atenção'],
+            [C.red, '< 60% — Crítico'],
           ].map(([c, l]) => (
-            <span key={l} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: C.muted }}>
+            <span key={l} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: c, display: 'inline-block' }} />
               {l}
             </span>
           ))}
-          <span style={{ fontSize: 10, color: C.muted, marginLeft: 'auto' }}>
-            Clique nos cabeçalhos para ordenar
-          </span>
+          <span style={{ marginLeft: 'auto' }}>Clique nos cabeçalhos para ordenar</span>
         </div>
       </Card>
     </div>

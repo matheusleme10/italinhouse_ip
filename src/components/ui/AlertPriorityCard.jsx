@@ -1,21 +1,18 @@
 import { C } from '../../constants.js';
 import { Card } from './Card.jsx';
 import { Ic } from './Icon.jsx';
+import { Pill } from './Pill.jsx';
 
-// Compartilhado entre AlertsPage.jsx (rede/admin) e FranchiseAlertsPage.jsx
-// (unidade/franquia) — antes era copiado e colado, idêntico, nos dois
-// arquivos. Extraído aqui pra não duplicar de novo a lógica de "mostrar
-// ignorados" que ambas as páginas agora precisam.
 export function AlertRow({ color, bg, border, ignored, children }) {
   return (
     <div style={{
-      display: 'flex', gap: 10, alignItems: 'flex-start', padding: '11px 13px',
-      background: bg, borderRadius: 10, border: `1px solid ${border}`,
-      opacity: ignored ? 0.6 : 1,
+      display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 13px',
+      background: bg, borderRadius: 8, border: `1px solid ${border}`,
+      opacity: ignored ? 0.58 : 1,
     }}
     >
-      <Ic n="alert" s={14} c={color} style={{ marginTop: 1, flexShrink: 0 }} />
-      <div style={{ flex: 1, minWidth: 0, fontSize: 12, color: C.text }}>{children}</div>
+      <Ic n="alert" s={14} c={color} style={{ marginTop: 2, flexShrink: 0 }} />
+      <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, lineHeight: 1.45, color: C.text }}>{children}</div>
     </div>
   );
 }
@@ -23,35 +20,41 @@ export function AlertRow({ color, bg, border, ignored, children }) {
 export function AlertGroup({ label, rows }) {
   if (!rows.length) return null;
   return (
-    <div style={{ marginBottom: 4 }}>
+    <div style={{ marginBottom: 6 }}>
       <div style={{
-        fontSize: 10, fontWeight: 700, letterSpacing: '.04em', color: C.muted,
-        textTransform: 'uppercase', margin: '2px 0 8px', paddingTop: 10, borderTop: `1px dashed ${C.border}`,
+        display: 'flex', alignItems: 'center', gap: 6,
+        fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', color: C.muted,
+        textTransform: 'uppercase', margin: '4px 0 8px', paddingTop: 10, borderTop: `1px dashed ${C.border}`,
       }}
       >
-        {label} · {rows.length}
+        <span>{label}</span>
+        <span className="tabular-nums" style={{ opacity: 0.75 }}>({rows.length})</span>
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{rows}</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{rows}</div>
     </div>
   );
 }
 
 export function PriorityCard({ icon, iconColor, iconBg, title, subtitle, titleColor, groups }) {
-  if (!groups.some((group) => group.rows.length)) return null;
+  const totalCount = groups.reduce((sum, g) => sum + g.rows.length, 0);
+  if (!totalCount) return null;
   return (
-    <Card>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-        <div style={{
-          width: 28, height: 28, borderRadius: 8, background: iconBg,
-          display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-        }}
-        >
-          <Ic n={icon} s={14} c={iconColor} />
+    <Card className="alerts-priority-card" style={{ borderLeftColor: iconColor }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{
+            width: 30, height: 30, borderRadius: 8, background: iconBg,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+          }}
+          >
+            <Ic n={icon} s={15} c={iconColor} />
+          </div>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13.5, color: titleColor }}>{title}</div>
+            <div style={{ fontSize: 11.5, color: C.muted }}>{subtitle}</div>
+          </div>
         </div>
-        <div>
-          <div style={{ fontWeight: 700, fontSize: 13, color: titleColor }}>{title}</div>
-          <div style={{ fontSize: 10, color: C.muted }}>{subtitle}</div>
-        </div>
+        <Pill color={iconColor} bg={iconBg} s={11}>{totalCount}</Pill>
       </div>
       {groups.map((group) => <AlertGroup key={group.label} label={group.label} rows={group.rows} />)}
     </Card>

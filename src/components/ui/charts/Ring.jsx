@@ -1,21 +1,22 @@
 import { C } from '../../../constants.js';
 
-export function Ring({ v, size = 60 }) {
-  const color = v >= 80 ? C.green : v >= 60 ? C.amber : C.red;
-  const r = size / 2 - 5;
+export function Ring({ v, size = 48 }) {
+  const safe = Math.max(0, Math.min(100, Number(v) || 0));
+  const color = safe >= 80 ? C.green : safe >= 60 ? C.amber : C.red;
+  const r = size / 2 - 4;
   const circ = 2 * Math.PI * r;
-  const dash = circ * (v / 100);
+  const dash = circ * (safe / 100);
 
   return (
-    <svg width={size} height={size} style={{ transform: 'rotate(-90deg)', flexShrink: 0 }}>
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={C.border} strokeWidth={5} />
+    <svg width={size} height={size} style={{ transform: 'rotate(-90deg)', flexShrink: 0 }} aria-hidden="true">
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--bg-muted)" strokeWidth={4.5} />
       <circle
         cx={size / 2}
         cy={size / 2}
         r={r}
         fill="none"
         stroke={color}
-        strokeWidth={5}
+        strokeWidth={4.5}
         strokeDasharray={`${dash} ${circ - dash}`}
         strokeLinecap="round"
       />
@@ -25,14 +26,15 @@ export function Ring({ v, size = 60 }) {
         textAnchor="middle"
         dominantBaseline="central"
         style={{
-          fontSize: size * 0.2,
-          fontWeight: 900,
+          fontSize: Math.max(10, Math.round(size * 0.23)),
+          fontWeight: 700,
           fill: color,
-          transform: `rotate(90deg)`,
+          fontVariantNumeric: 'tabular-nums',
+          transform: 'rotate(90deg)',
           transformOrigin: `${size / 2}px ${size / 2}px`,
         }}
       >
-        {v}%
+        {safe}%
       </text>
     </svg>
   );

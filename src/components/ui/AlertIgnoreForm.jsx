@@ -2,28 +2,8 @@ import { useMemo, useState } from 'react';
 import { C } from '../../constants.js';
 import { brandById } from '../../utils/brands.js';
 
-const selectStyle = {
-  padding: '9px 10px', borderRadius: 9, border: `1px solid ${C.border}`, fontSize: 12, background: '#fff', color: C.text,
-};
-const labelStyle = {
-  display: 'flex', flexDirection: 'column', gap: 4, fontSize: 10, fontWeight: 700,
-  color: C.muted, textTransform: 'uppercase', letterSpacing: '.03em',
-};
-const primaryBtnStyle = {
-  padding: '9px 16px', borderRadius: 9, border: 'none', background: C.red, color: '#fff',
-  fontSize: 12, fontWeight: 700, cursor: 'pointer',
-};
-const secondaryBtnStyle = {
-  padding: '8px 14px', borderRadius: 9, border: `1px solid ${C.border}`, background: '#fff',
-  color: C.muted, fontSize: 11, fontWeight: 600, cursor: 'pointer',
-};
-
 const emptyForm = { type: 'category', scope: 'network', brandId: '', storeKey: '', storeLabel: '', target: '' };
 
-// Formulário de "nova exclusão" compartilhado — usado tanto no painel
-// centralizado de Gestão (tipo/alvo livres) quanto como atalho rápido
-// dentro de Itens/Categorias/Alertas (tipo e alvo já vêm fixos da própria
-// linha que o admin clicou, só falta escolher o escopo).
 export function AlertIgnoreForm({
   catalogOptions, onCreate, fixedType, fixedTarget, onDone, compact = false,
 }) {
@@ -99,50 +79,46 @@ export function AlertIgnoreForm({
   }
 
   return (
-    <div style={{
-      display: 'flex', flexDirection: 'column', gap: 10, padding: compact ? 10 : 14,
-      border: `1px dashed ${C.border}`, borderRadius: 10,
-    }}
-    >
-      {!compact && <div style={{ fontWeight: 600, fontSize: 12, color: C.text }}>Nova exclusão</div>}
+    <div className="alerts-ignore-box" style={compact ? { padding: 10 } : undefined}>
+      {!compact && <div style={{ fontWeight: 700, fontSize: 13, color: C.text }}>Nova exclusão</div>}
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         {!fixedType && (
-          <label style={labelStyle}>
+          <label className="alerts-ignore-field">
             Tipo
-            <select value={form.type} onChange={(event) => updateForm({ type: event.target.value })} style={selectStyle}>
+            <select className="ui-select" value={form.type} onChange={(event) => updateForm({ type: event.target.value })}>
               <option value="category">Categoria</option>
               <option value="item">Item</option>
             </select>
           </label>
         )}
-        <label style={labelStyle}>
+        <label className="alerts-ignore-field">
           Escopo
-          <select value={form.scope} onChange={(event) => updateForm({ scope: event.target.value })} style={selectStyle}>
+          <select className="ui-select" value={form.scope} onChange={(event) => updateForm({ scope: event.target.value })}>
             <option value="network">Rede inteira</option>
             <option value="brand">Marca</option>
             <option value="store">Unidade</option>
           </select>
         </label>
         {form.scope !== 'network' && (
-          <label style={labelStyle}>
+          <label className="alerts-ignore-field">
             Marca
-            <select value={form.brandId} onChange={(event) => updateForm({ brandId: event.target.value })} style={selectStyle}>
+            <select className="ui-select" value={form.brandId} onChange={(event) => updateForm({ brandId: event.target.value })}>
               <option value="">Selecione...</option>
               {availableBrands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
             </select>
           </label>
         )}
         {form.scope === 'store' && (
-          <label style={labelStyle}>
+          <label className="alerts-ignore-field">
             Unidade
             <select
+              className="ui-select"
               value={form.storeKey}
               disabled={!form.brandId}
               onChange={(event) => {
                 const option = formStoreOptions.find((s) => s.key === event.target.value);
                 updateForm({ storeKey: event.target.value, storeLabel: option?.label || '' });
               }}
-              style={selectStyle}
             >
               <option value="">Selecione...</option>
               {formStoreOptions.map((store) => <option key={store.key} value={store.key}>{store.label}</option>)}
@@ -150,9 +126,9 @@ export function AlertIgnoreForm({
           </label>
         )}
         {!fixedTarget && (
-          <label style={{ ...labelStyle, flex: '1 1 220px' }}>
+          <label className="alerts-ignore-field" style={{ flex: '1 1 220px' }}>
             {form.type === 'category' ? 'Categoria' : 'Item'}
-            <select value={form.target} onChange={(event) => updateForm({ target: event.target.value })} style={selectStyle}>
+            <select className="ui-select" value={form.target} onChange={(event) => updateForm({ target: event.target.value })}>
               <option value="">Selecione...</option>
               {targetOptions.map((option) => <option key={option} value={option}>{option}</option>)}
             </select>
@@ -160,24 +136,24 @@ export function AlertIgnoreForm({
         )}
       </div>
 
-      {error && <div style={{ fontSize: 11, color: C.red }}>{error}</div>}
+      {error && <div style={{ fontSize: 12, color: C.red, fontWeight: 600 }}>{error}</div>}
 
       {!confirming ? (
         <div>
-          <button type="button" onClick={handleSubmit} disabled={submitting} style={primaryBtnStyle}>
+          <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" onClick={handleSubmit} disabled={submitting}>
             {fixedTarget ? 'Ignorar' : 'Criar exclusão'}
           </button>
         </div>
       ) : (
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 12, color: C.text }}>
+          <span style={{ fontSize: 12.5, color: C.text }}>
             Confirma ignorar {form.type === 'category' ? 'a categoria' : 'o item'} <strong>{form.target}</strong> em{' '}
             {form.scope === 'network' && 'toda a rede'}
             {form.scope === 'brand' && `toda a marca ${brandById(form.brandId)?.name}`}
             {form.scope === 'store' && `${form.storeLabel} (${brandById(form.brandId)?.name})`}?
           </span>
-          <button type="button" onClick={handleSubmit} disabled={submitting} style={primaryBtnStyle}>Confirmar</button>
-          <button type="button" onClick={() => setConfirming(false)} style={secondaryBtnStyle}>Cancelar</button>
+          <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" onClick={handleSubmit} disabled={submitting}>Confirmar</button>
+          <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setConfirming(false)}>Cancelar</button>
         </div>
       )}
     </div>

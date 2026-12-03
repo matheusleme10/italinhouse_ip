@@ -3,7 +3,7 @@ import { C } from '../constants.js';
 import { Card } from '../components/ui/Card.jsx';
 import { Kpi } from '../components/ui/Kpi.jsx';
 import { Pill } from '../components/ui/Pill.jsx';
-import { brl } from '../utils/format.js';
+import { brl, pct } from '../utils/format.js';
 import { DailyItemsMatrix } from '../components/ui/DailyItemsMatrix.jsx';
 import { PriceAdjustTable } from '../components/ui/PriceAdjustTable.jsx';
 import { AlertIgnoreForm } from '../components/ui/AlertIgnoreForm.jsx';
@@ -92,8 +92,6 @@ export function ItemsOverviewPage({
     return [...map.values()].sort((a, b) => b.paused - a.paused || a.name.localeCompare(b.name, 'pt-BR'));
   }, [scopedRows, effectiveIgnores]);
 
-  // Qualquer item sem preço em nenhuma ocorrência — ativo ou pausado, tanto
-  // faz — entra aqui pra poder receber um valor local (não salvo).
   const editableItems = useMemo(() => [...items]
     .sort((a, b) => (b.active + b.paused) - (a.active + a.paused)), [items]);
 
@@ -127,7 +125,13 @@ export function ItemsOverviewPage({
     setPage(0);
   }
 
-  const SortTh = ({ column, children }) => <th><button type="button" className={sortCol === column ? 'items-sort active' : 'items-sort'} onClick={() => toggleSort(column)}>{children}<span>{sortCol === column ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}</span></button></th>;
+  const SortTh = ({ column, children }) => (
+    <th>
+      <button type="button" className={sortCol === column ? 'items-sort active' : 'items-sort'} onClick={() => toggleSort(column)}>
+        {children}<span>{sortCol === column ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}</span>
+      </button>
+    </th>
+  );
 
   function changeFilter(action) {
     action();
@@ -136,24 +140,37 @@ export function ItemsOverviewPage({
 
   return (
     <section className="items-overview">
-      <div className="network-hero">
+      <header className="network-hero">
         <div>
           <span className="eyebrow">CATÁLOGO OPERACIONAL</span>
           <h1>Itens da rede</h1>
-          <p>Uma única visão para pesquisar produtos, categorias, marcas e unidades.</p>
+          <p>Pesquise produtos, acompanhe ocorrências ativas e pausadas, histórico diário e ajustes de preço.</p>
         </div>
-      </div>
+        <span className="ui-meta-pill">{sortedVisible.length} produto(s) no filtro</span>
+      </header>
+
       <div className="network-kpis">
-        <Kpi label="Produtos identificados" value={items.length} icon="item" accent={C.blue} accentBg={C.blueL} />
-        <Kpi label="Ocorrências ativas" value={totalActive} icon="check" accent={C.green} accentBg={C.greenL} />
-        <Kpi label="Ocorrências pausadas" value={totalPaused} icon="pause" accent={C.red} accentBg={C.redL} />
-        <Kpi label="Receita observada em risco" value={brl(totalRisk)} icon="money" accent={C.orange} accentBg={C.orangeL} />
+        <Kpi label="Produtos identificados" value={items.length.toLocaleString('pt-BR')} icon="item" accent={C.blue} accentBg={C.blueL} />
+        <Kpi label="Ocorrências ativas" value={totalActive.toLocaleString('pt-BR')} icon="check" accent={C.green} accentBg={C.greenL} sub={`${pct(totalActive, totalActive + totalPaused)}% do total`} />
+        <Kpi label="Ocorrências pausadas" value={totalPaused.toLocaleString('pt-BR')} icon="pause" accent={C.red} accentBg={C.redL} sub={`${pct(totalPaused, totalActive + totalPaused)}% do total`} />
+        <Kpi label="Receita observada em risco" value={brl(totalRisk)} icon="money" accent={C.orange} accentBg={C.orangeL} small />
       </div>
+
       <Card>
         <div className="items-toolbar">
           <div className="items-store-filter">
-            <span className="items-store-search"><input type="search" value={storeQuery} placeholder="Pesquisar uma unidade..." onFocus={() => setStoreOpen(true)} onBlur={() => setTimeout(() => setStoreOpen(false), 120)} onChange={(event) => { setStoreQuery(event.target.value); setStoreOpen(true); setPage(0); }} />
-              {storeOpen && storeQuery && <span className="items-store-suggestions">{storeSuggestions.map((store) => <button type="button" key={store} onMouseDown={() => { setStoreQuery(store); setStoreOpen(false); setPage(0); }}>{store}</button>)}{!storeSuggestions.length && <small>Nenhuma unidade encontrada.</small>}</span>}
+            <span className="items-store-search">
+              <input type="search" value={storeQuery} placeholder="Pesquisar uma unidade..." aria-label="Filtrar por unidade"
+                onFocus={() => setStoreOpen(true)} onBlur={() => setTimeout(() => setStoreOpen(false), 120)}
+                onChange={(event) => { setStoreQuery(event.target.value); setStoreOpen(true); setPage(0); }} />
+              {storeOpen && storeQuery && (
+                <span className="items-store-suggestions">
+                  {storeSuggestions.map((store) => (
+                    <button type="button" key={store} onMouseDown={() => { setStoreQuery(store); setStoreOpen(false); setPage(0); }}>{store}</button>
+                  ))}
+                  {!storeSuggestions.length && <small>Nenhuma unidade encontrada.</small>}
+                </span>
+              )}
             </span>
             {storeQuery && <button type="button" onClick={() => { setStoreQuery(''); setPage(0); }}>Limpar unidade</button>}
           </div>
@@ -161,19 +178,26 @@ export function ItemsOverviewPage({
             type="search"
             value={query}
             placeholder="Pesquisar produto ou categoria..."
+            aria-label="Pesquisar produto ou categoria"
             onChange={(event) => changeFilter(() => setQuery(event.target.value))}
           />
-          <div className="items-status-chips">{[['all','Todos'],['active','Ativos'],['paused','Pausados']].map(([value,label]) => <button type="button" key={value} className={status === value ? 'active' : ''} onClick={() => changeFilter(() => setStatus(value))}>{label}</button>)}</div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: C.muted, fontWeight: 600 }}>
+          <div className="items-status-chips">
+            {[['all', 'Todos'], ['active', 'Ativos'], ['paused', 'Pausados']].map(([value, label]) => (
+              <button type="button" key={value} className={status === value ? 'active' : ''} onClick={() => changeFilter(() => setStatus(value))}>{label}</button>
+            ))}
+          </div>
+          <label>
             <input type="checkbox" checked={showIgnored} onChange={(event) => setShowIgnored(event.target.checked)} />
             Mostrar ignorados
           </label>
         </div>
+
         {ignoresError && (
-          <div style={{ padding: '9px 12px', borderRadius: 9, background: C.redL, color: C.red, fontSize: 11, fontWeight: 600, marginBottom: 10 }}>
+          <div className="ui-alert ui-alert-danger" style={{ marginBottom: 12 }}>
             Não foi possível carregar as exclusões cadastradas — itens que deveriam estar ocultos podem estar aparecendo.
           </div>
         )}
+
         <div className="items-table-wrap">
           <table className="items-table">
             <thead>
@@ -182,53 +206,69 @@ export function ItemsOverviewPage({
                 <SortTh column="category">Categoria</SortTh>
                 <SortTh column="active">Ativo</SortTh>
                 <SortTh column="paused">Pausou no período</SortTh>
+                <th>Proporção</th>
                 <SortTh column="affected">Unidades afetadas</SortTh>
                 <SortTh column="risk">Risco</SortTh>
                 {onCreateIgnore && <th></th>}
               </tr>
             </thead>
             <tbody>
-              {paginated.map((item) => (
-                <Fragment key={item.name}>
-                  <tr>
-                    <td><strong>{item.name}</strong></td>
-                    <td>{item.category || 'Sem categoria'}</td>
-                    <td><Pill color={C.green} bg={C.greenL}>{item.active}×</Pill></td>
-                    <td><Pill color={C.red} bg={C.redL}>{item.paused}×</Pill></td>
-                    <td>{item.pausedStores.size} de {item.stores.size}</td>
-                    <td>{item.risk > 0 ? brl(item.risk) : '—'}</td>
-                    {onCreateIgnore && (
-                      <td>
-                        {ignoredItemNames.has(item.name) ? (
-                          <Pill color={C.purple} bg={C.purpleL} s={10}>Ignorado</Pill>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setIgnoringItem(ignoringItem === item.name ? null : item.name)}
-                            style={{ border: 'none', background: 'none', cursor: 'pointer', color: C.blue, fontSize: 10, fontWeight: 700 }}
-                          >
-                            {ignoringItem === item.name ? 'Cancelar' : 'Ignorar'}
-                          </button>
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                  {ignoringItem === item.name && (
+              {paginated.map((item) => {
+                const totalOcc = item.active + item.paused;
+                const activeRatio = totalOcc ? Math.round((item.active / totalOcc) * 100) : 0;
+                const pausedRatio = totalOcc ? 100 - activeRatio : 0;
+                return (
+                  <Fragment key={item.name}>
                     <tr>
-                      <td colSpan={onCreateIgnore ? 7 : 6} style={{ background: C.bg }}>
-                        <AlertIgnoreForm
-                          compact
-                          fixedType="item"
-                          fixedTarget={item.name}
-                          catalogOptions={catalogOptions}
-                          onCreate={onCreateIgnore}
-                          onDone={() => setIgnoringItem(null)}
-                        />
+                      <td><strong>{item.name}</strong></td>
+                      <td>{item.category || 'Sem categoria'}</td>
+                      <td><Pill color={C.green} bg={C.greenL}>{item.active}×</Pill></td>
+                      <td><Pill color={C.red} bg={C.redL}>{item.paused}×</Pill></td>
+                      <td>
+                        <div className="item-ratio-cell" title={`${activeRatio}% ativo · ${pausedRatio}% pausado`}>
+                          <div className="item-ratio-track">
+                            <span className="item-ratio-active" style={{ width: `${activeRatio}%` }} />
+                            <span className="item-ratio-paused" style={{ width: `${pausedRatio}%` }} />
+                          </div>
+                          <small style={{ color: C.muted, fontSize: 10.5 }}>{activeRatio}% ativo</small>
+                        </div>
                       </td>
+                      <td>{item.pausedStores.size} de {item.stores.size}</td>
+                      <td>{item.risk > 0 ? brl(item.risk) : '—'}</td>
+                      {onCreateIgnore && (
+                        <td>
+                          {ignoredItemNames.has(item.name) ? (
+                            <Pill color={C.purple} bg={C.purpleL} s={10}>Ignorado</Pill>
+                          ) : (
+                            <button
+                              type="button"
+                              className="ui-btn ui-btn-ghost ui-btn-sm"
+                              onClick={() => setIgnoringItem(ignoringItem === item.name ? null : item.name)}
+                              style={{ color: C.blue }}
+                            >
+                              {ignoringItem === item.name ? 'Cancelar' : 'Ignorar'}
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
-                  )}
-                </Fragment>
-              ))}
+                    {ignoringItem === item.name && (
+                      <tr>
+                        <td colSpan={onCreateIgnore ? 8 : 7} style={{ background: 'var(--bg-subtle)' }}>
+                          <AlertIgnoreForm
+                            compact
+                            fixedType="item"
+                            fixedTarget={item.name}
+                            catalogOptions={catalogOptions}
+                            onCreate={onCreateIgnore}
+                            onDone={() => setIgnoringItem(null)}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
           {!paginated.length && <div className="empty-state">Nenhum item encontrado neste filtro.</div>}

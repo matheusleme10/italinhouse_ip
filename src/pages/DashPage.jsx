@@ -3,6 +3,7 @@ import { C } from '../constants.js';
 import { Card } from '../components/ui/Card.jsx';
 import { Kpi } from '../components/ui/Kpi.jsx';
 import { Pill } from '../components/ui/Pill.jsx';
+import { Ic } from '../components/ui/Icon.jsx';
 import { pct, brl, clamp, formatDateBR } from '../utils/format.js';
 import { parseDate } from '../utils/date.js';
 import { StatusItemsPanel } from '../components/ui/StatusItemsPanel.jsx';
@@ -65,8 +66,8 @@ export function DashPage({ all, today, systemicRows = today, lastDate, periodFro
     .slice(0, 5);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div className="unit-hero">
+    <div className="network-page">
+      <header className="unit-hero">
         <div>
           <span className="eyebrow">VISÃO OPERACIONAL DA UNIDADE</span>
           <h1>{displayStoreName(lojas[0]) || 'Minha Unidade'}</h1>
@@ -77,15 +78,16 @@ export function DashPage({ all, today, systemicRows = today, lastDate, periodFro
             }
           </p>
         </div>
-      </div>
+      </header>
 
       {historical && (
-        <div style={{ padding: '10px 13px', borderRadius: 10, background: C.amberL, color: C.amber, fontSize: 12, fontWeight: 600 }}>
-          Histórico resumido: ativos, pausados e ranking são desta data. Os nomes e preços pertencem à última carga detalhada.
+        <div className="ui-alert ui-alert-warn" role="status">
+          <Ic n="alert" s={15} c="currentColor" />
+          <span>Histórico resumido: ativos, pausados e ranking são desta data. Os nomes e preços pertencem à última carga detalhada.</span>
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12 }}>
+      <div className="network-kpis">
         <Kpi
           label="Disponibilidade da Unidade"
           value={`${disponib}%`}
@@ -94,22 +96,22 @@ export function DashPage({ all, today, systemicRows = today, lastDate, periodFro
           accentBg={disponib >= 80 ? C.greenL : disponib >= 60 ? C.amberL : C.redL}
           sub={`${ativos} de ${total} itens disponíveis`}
         />
-      <Kpi
-        label="Itens Pausados"
+        <Kpi
+          label="Itens Pausados"
           value={pausados}
           icon="pause"
           accent={C.red}
           accentBg={C.redL}
-        sub={`${pct(pausados, total)}% do catálogo`}
-      />
-      <Kpi
-        label="Itens Ativos"
-        value={ativos}
-        icon="check"
-        accent={C.green}
-        accentBg={C.greenL}
-        sub={`${pct(ativos, total)}% do catálogo`}
-      />
+          sub={`${pct(pausados, total)}% do catálogo`}
+        />
+        <Kpi
+          label="Itens Ativos"
+          value={ativos}
+          icon="check"
+          accent={C.green}
+          accentBg={C.greenL}
+          sub={`${pct(ativos, total)}% do catálogo`}
+        />
         {showPausedRevenue && (
           <Kpi
             label="Receita em Risco"
@@ -141,116 +143,111 @@ export function DashPage({ all, today, systemicRows = today, lastDate, periodFro
         />
       </div>
 
-    <StatusItemsPanel rows={menuRows} title="Ativos e pausados da sua unidade" />
+      <StatusItemsPanel rows={menuRows} title="Ativos e pausados da sua unidade" />
 
-    <Card>
-      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 12 }}>
-        Frequência de pausas no período
-      </div>
-      <div className="pause-frequency-list">
-        {pauseFrequency.map((entry) => (
-          <div key={`${entry.category}-${entry.item}`}>
-            <span>
-              <strong>{entry.item}</strong>
-              <small>{entry.category || 'Sem categoria'}</small>
-            </span>
-            <Pill color={C.red} bg={C.redL}>{entry.count}× pausado</Pill>
+      <Card>
+        <div className="ui-card-header">
+          <div>
+            <h2 className="ui-card-title">Frequência de pausas no período</h2>
+            <p className="ui-card-subtitle">Produtos mais recorrentes em indisponibilidade</p>
           </div>
-        ))}
-        {!pauseFrequency.length && <p>Nenhuma pausa detalhada encontrada no período selecionado.</p>}
-      </div>
-    </Card>
+        </div>
+        <div className="pause-frequency-list">
+          {pauseFrequency.map((entry) => (
+            <div key={`${entry.category}-${entry.item}`}>
+              <span>
+                <strong>{entry.item}</strong>
+                <small>{entry.category || 'Sem categoria'}</small>
+              </span>
+              <Pill color={C.red} bg={C.redL}>{entry.count}× pausado</Pill>
+            </div>
+          ))}
+          {!pauseFrequency.length && <p className="empty-state" style={{ padding: '20px 12px' }}>Nenhuma pausa detalhada encontrada no período selecionado.</p>}
+        </div>
+      </Card>
 
-      {showPausedRevenue && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(270px,1fr))', gap: 16 }}>
-        <Card>
-          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 12 }}>
-            🔥 Top Itens por Receita em Risco
-          </div>
-          {topRisco.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {topRisco.map((d, i) => (
-                <div
-                  key={i}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '9px 11px',
-                    background: i === 0 ? C.orangeL : C.bg,
-                    borderRadius: 9,
-                    border: i === 0 ? `1px solid ${C.orangeM}` : 'none',
-                  }}
-                >
+      {showPausedRevenue && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(270px,1fr))', gap: 16 }}>
+          <Card>
+            <div className="ui-card-header">
+              <h2 className="ui-card-title">
+                <Ic n="fire" s={15} c={C.orange} />
+                Top Itens por Receita em Risco
+              </h2>
+            </div>
+            {topRisco.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {topRisco.map((d, i) => (
                   <div
+                    key={i}
                     style={{
-                      width: 22,
-                      height: 22,
-                      borderRadius: '50%',
-                      background: i === 0 ? C.orange : C.muted,
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
+                      gap: 10,
+                      padding: '9px 11px',
+                      background: i === 0 ? C.orangeL : 'var(--bg-subtle)',
+                      borderRadius: 8,
+                      border: `1px solid ${i === 0 ? C.orangeM : 'var(--border-subtle)'}`,
                     }}
                   >
-                    <span style={{ fontSize: 10, fontWeight: 900, color: 'white' }}>{i + 1}</span>
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 700,
-                        color: C.text,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {d.n}
+                    <span className={`rank-medal${i === 0 ? ' is-1' : ''}`}>{i + 1}</span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          color: C.text,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {d.n}
+                      </div>
+                      <div style={{ fontSize: 11, color: C.muted }}>
+                        {d.cat} · {d.lojas.size} franquia{d.lojas.size > 1 ? 's' : ''}
+                      </div>
                     </div>
-                    <div style={{ fontSize: 10, color: C.muted }}>
-                      {d.cat} · {d.lojas.size} franquia{d.lojas.size > 1 ? 's' : ''}
-                    </div>
+                    <Pill color={C.orange} bg={C.orangeL} s={11}>
+                      {brl(d.risco)}
+                    </Pill>
                   </div>
-                  <Pill color={C.orange} bg={C.orangeL} s={11}>
-                    {brl(d.risco)}
-                  </Pill>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div style={{ color: C.muted, fontSize: 12, textAlign: 'center', padding: 20 }}>
-              Nenhum preço disponível nos dados
-            </div>
-          )}
-        </Card>
-      </div>}
+                ))}
+              </div>
+            ) : (
+              <div className="empty-state" style={{ padding: 20 }}>Nenhum preço disponível nos dados</div>
+            )}
+          </Card>
+        </div>
+      )}
 
       {dias.length > 1 && (
         <Card>
-          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 12 }}>
-            Histórico — Itens Pausados por Dia
+          <div className="ui-card-header">
+            <div>
+              <h2 className="ui-card-title">Histórico — Itens Pausados por Dia</h2>
+              <p className="ui-card-subtitle">Evolução diária de pausas registradas na unidade</p>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 7, alignItems: 'flex-end', height: 112, overflowX: 'auto', padding: '0 2px 5px' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', height: 120, overflowX: 'auto', padding: '4px 4px 6px' }}>
             {dias.map(([d, v], i) => {
               const maxV = Math.max(...dias.map((x) => x[1]));
-              const h = clamp(Math.round((v / maxV) * 76), 4, 76);
+              const h = clamp(Math.round((v / maxV) * 76), 6, 76);
               const isLast = d === lastDate;
               return (
-                <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, minWidth: 68 }}>
-                  <div style={{ fontSize: 9, color: isLast ? C.red : C.muted, fontWeight: isLast ? 900 : 400 }}>
+                <div key={i} className="tabular-nums" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, minWidth: 68 }}>
+                  <div style={{ fontSize: 11, color: isLast ? C.red : C.muted, fontWeight: isLast ? 700 : 500 }}>
                     {v}
                   </div>
                   <div
                     style={{
-                      width: 32,
+                      width: 28,
                       height: h,
                       background: isLast ? C.red : C.blueM,
                       borderRadius: '4px 4px 0 0',
-                      border: isLast ? `2px solid ${C.red2}` : 'none',
                     }}
                   />
-                  <div style={{ fontSize: 8, color: isLast ? C.red : C.muted, textAlign: 'center', whiteSpace: 'nowrap', fontWeight: isLast ? 700 : 400 }}>
+                  <div style={{ fontSize: 10.5, color: isLast ? C.red : C.muted, textAlign: 'center', whiteSpace: 'nowrap', fontWeight: isLast ? 700 : 500 }}>
                     {formatDateBR(d)}
                   </div>
                 </div>

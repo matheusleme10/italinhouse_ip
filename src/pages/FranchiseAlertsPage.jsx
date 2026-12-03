@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react';
 import { C } from '../constants.js';
 import { Card } from '../components/ui/Card.jsx';
 import { Kpi } from '../components/ui/Kpi.jsx';
-import { Ic } from '../components/ui/Icon.jsx';
 import { Pill } from '../components/ui/Pill.jsx';
+import { EmptyState } from '../components/ui/EmptyState.jsx';
 import { AlertRow, PriorityCard } from '../components/ui/AlertPriorityCard.jsx';
 import { pct, brl } from '../utils/format.js';
 import { isAlertIgnored } from '../utils/alert-ignores.js';
@@ -14,11 +14,6 @@ export function FranchiseAlertsPage({ all, alertIgnores = [], ignoresLoading = f
 
   const effectiveIgnores = showIgnored ? [] : alertIgnores;
 
-  // Importante: `all` traz as linhas reais item a item (com status/preço).
-  // O prop `today` que outras páginas recebem por aqui é um resumo por loja
-  // (sem status por item), então os alertas — e o filtro "Ambos" — precisam
-  // ser calculados 100% a partir de `all`, olhando sempre a última data
-  // presente no período selecionado como "hoje".
   const data = useMemo(() => {
     const dates = [...new Set(all.map((row) => row.dia).filter(Boolean))].sort();
     const latestDate = dates.at(-1) || null;
@@ -104,25 +99,23 @@ export function FranchiseAlertsPage({ all, alertIgnores = [], ignoresLoading = f
   const totalAlerts = v.critico.length + v.atencao.length + v.recente.length + v.atencaoCategories.length;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div className="network-hero">
+    <div className="network-page">
+      <header className="network-hero">
         <div>
           <span className="eyebrow">CENTRAL DE ALERTAS DA UNIDADE</span>
           <h1>Alertas</h1>
           <p>Itens da sua loja que precisam de atenção agora, organizados por urgência.</p>
         </div>
-      </div>
+        <span className="ui-meta-pill"><strong>{totalAlerts}</strong> alerta(s) ativo(s)</span>
+      </header>
 
       {ignoresError && (
-        <Card style={{ borderLeft: `4px solid ${C.red}`, background: C.redL }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: C.red }}>
-            Não foi possível carregar as exclusões cadastradas pela rede. Itens/categorias que deveriam estar
-            ocultos podem estar aparecendo nesta tela até isso ser resolvido.
-          </div>
-        </Card>
+        <div className="ui-alert ui-alert-danger">
+          Não foi possível carregar as exclusões cadastradas pela rede. Itens/categorias que deveriam estar ocultos podem estar aparecendo nesta tela até isso ser resolvido.
+        </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12 }}>
+      <div className="network-kpis">
         <Kpi label="Disponibilidade Atual" value={`${disponib}%`} icon="check"
           accent={disponib >= 80 ? C.green : disponib >= 60 ? C.amber : C.red}
           accentBg={disponib >= 80 ? C.greenL : disponib >= 60 ? C.amberL : C.redL} />
@@ -132,15 +125,16 @@ export function FranchiseAlertsPage({ all, alertIgnores = [], ignoresLoading = f
       </div>
 
       <Card>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className="alerts-filter-bar">
           <input
+            className="ui-input"
             type="search"
             value={query}
             placeholder="Buscar item ou categoria..."
+            aria-label="Buscar alerta"
             onChange={(event) => setQuery(event.target.value)}
-            style={{ flex: '1 1 220px', padding: '9px 12px', borderRadius: 9, border: `1px solid ${C.border}`, fontSize: 12 }}
           />
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: C.muted, fontWeight: 600 }}>
+          <label className="draft-price-toggle">
             <input type="checkbox" checked={showIgnored} onChange={(event) => setShowIgnored(event.target.checked)} />
             Mostrar ignorados
           </label>
@@ -156,7 +150,7 @@ export function FranchiseAlertsPage({ all, alertIgnores = [], ignoresLoading = f
             <AlertRow key={item.name} color={C.red} bg={C.redL} border={C.redM} ignored={ignoredItemNames.has(item.name)}>
               <strong>{item.name}</strong> está pausado há <strong>{item.streak} dias consecutivos</strong>
               {item.price > 0 ? ` — preço cadastrado ${brl(item.price)}` : ''}. Confira estoque e cadastro no cardápio.
-              {ignoredItemNames.has(item.name) && <> <Pill color={C.purple} bg={C.purpleL} s={9}>Ignorado</Pill></>}
+              {ignoredItemNames.has(item.name) && <> <Pill color={C.purple} bg={C.purpleL} s={10}>Ignorado</Pill></>}
             </AlertRow>
           )),
         }]}
@@ -171,7 +165,7 @@ export function FranchiseAlertsPage({ all, alertIgnores = [], ignoresLoading = f
             rows: v.atencao.map((item) => (
               <AlertRow key={item.name} color={C.amber} bg={C.amberL} border={C.amberM} ignored={ignoredItemNames.has(item.name)}>
                 <strong>{item.name}</strong> está pausado há 2 dias seguidos. Se não for reativado hoje, vira alerta crítico amanhã.
-                {ignoredItemNames.has(item.name) && <> <Pill color={C.purple} bg={C.purpleL} s={9}>Ignorado</Pill></>}
+                {ignoredItemNames.has(item.name) && <> <Pill color={C.purple} bg={C.purpleL} s={10}>Ignorado</Pill></>}
               </AlertRow>
             )),
           },
@@ -180,7 +174,7 @@ export function FranchiseAlertsPage({ all, alertIgnores = [], ignoresLoading = f
             rows: v.atencaoCategories.map((cat) => (
               <AlertRow key={cat.cat} color={C.amber} bg={C.amberL} border={C.amberM} ignored={ignoredCategoryNames.has(cat.cat)}>
                 Categoria <strong>{cat.cat}</strong> está com <strong>{cat.percent}%</strong> dos itens pausados hoje.
-                {ignoredCategoryNames.has(cat.cat) && <> <Pill color={C.purple} bg={C.purpleL} s={9}>Ignorado</Pill></>}
+                {ignoredCategoryNames.has(cat.cat) && <> <Pill color={C.purple} bg={C.purpleL} s={10}>Ignorado</Pill></>}
               </AlertRow>
             )),
           },
@@ -195,46 +189,46 @@ export function FranchiseAlertsPage({ all, alertIgnores = [], ignoresLoading = f
           rows: v.recente.map((item) => (
             <AlertRow key={item.name} color={C.blue} bg={C.blueL} border={C.blueM} ignored={ignoredItemNames.has(item.name)}>
               <strong>{item.name}</strong> pausou hoje pela primeira vez neste período.
-              {ignoredItemNames.has(item.name) && <> <Pill color={C.purple} bg={C.purpleL} s={9}>Ignorado</Pill></>}
+              {ignoredItemNames.has(item.name) && <> <Pill color={C.purple} bg={C.purpleL} s={10}>Ignorado</Pill></>}
             </AlertRow>
           )),
         }]}
       />
 
       {totalAlerts === 0 && (
-        <Card style={{ textAlign: 'center', padding: '60px 20px', color: C.green }}>
-          <Ic n="check" s={48} c={C.green} />
-          <div style={{ marginTop: 14, fontWeight: 600, fontSize: 15 }}>✓ Nenhum alerta ativo</div>
-          <div style={{ fontSize: 13, marginTop: 6, color: C.muted }}>
-            {query ? 'Nenhum alerta corresponde à sua busca.' : 'Sua unidade está com o cardápio em dia.'}
-          </div>
+        <Card>
+          <EmptyState
+            icon="check"
+            title="Nenhum alerta ativo"
+            description={query ? 'Nenhum alerta corresponde à sua busca.' : 'Sua unidade está com o cardápio em dia.'}
+          />
         </Card>
       )}
 
       {totalAlerts > 0 && (
-        <Card style={{ borderLeft: `4px solid ${C.blue}` }}>
-          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 14, color: C.blue }}>
-            O que fazer agora
+        <Card className="alerts-priority-card" style={{ borderLeftColor: C.blue }}>
+          <div className="ui-card-header">
+            <h2 className="ui-card-title" style={{ color: C.blue }}>O que fazer agora</h2>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
             {[
               { num: 1, title: 'Reative os itens críticos', desc: 'Pausados há 3+ dias: verifique estoque, fornecedor e cadastro no cardápio' },
               { num: 2, title: 'Não deixe os itens em atenção virarem crítico', desc: 'Pausados há 2 dias: resolva hoje se possível' },
               { num: 3, title: 'Revise as categorias mais afetadas', desc: 'Categorias com mais da metade pausada afastam clientes que buscam por elas' },
               { num: 4, title: 'Acompanhe os pausados de hoje', desc: 'Confirme se voltam a ficar ativos na próxima carga' },
             ].map((step) => (
-              <div key={step.num} style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+              <div key={step.num} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', borderRadius: 8, background: 'var(--bg-subtle)', border: '1px solid var(--border-subtle)' }}>
                 <div style={{
-                  width: 24, height: 24, borderRadius: '50%', background: C.blue, color: 'white',
+                  width: 22, height: 22, borderRadius: 6, background: C.blueL, color: C.blue,
                   display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700,
-                  fontSize: 12, flexShrink: 0,
+                  fontSize: 11.5, flexShrink: 0,
                 }}
                 >
                   {step.num}
                 </div>
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontWeight: 600, fontSize: 12, color: C.text }}>{step.title}</div>
-                  <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>{step.desc}</div>
+                  <div style={{ fontWeight: 600, fontSize: 12.5, color: C.text }}>{step.title}</div>
+                  <div style={{ fontSize: 11.5, color: C.muted, marginTop: 2, lineHeight: 1.4 }}>{step.desc}</div>
                 </div>
               </div>
             ))}
@@ -243,7 +237,7 @@ export function FranchiseAlertsPage({ all, alertIgnores = [], ignoresLoading = f
       )}
 
       {ignoresLoading && (
-        <div style={{ fontSize: 11, color: C.muted, textAlign: 'center' }}>Carregando exclusões cadastradas...</div>
+        <div style={{ fontSize: 12, color: C.muted, textAlign: 'center' }}>Carregando exclusões cadastradas...</div>
       )}
     </div>
   );
