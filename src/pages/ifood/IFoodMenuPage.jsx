@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { VIEWS, categoryChoices, groupByCategory, viewCounts } from '../../utils/ifood-views.js';
 import { MenuByCategory } from '../../components/ifood/MenuByCategory.jsx';
+import { ScheduleConfirm, ScheduleResultCard, useScheduleEditor } from '../../components/ifood/ScheduleEditor.jsx';
 import { IFoodHomologationPanel } from '../IFoodHomologationPanel.jsx';
 import { CatalogPicker } from './IFoodAvailabilityPage.jsx';
 import { useIFood } from './IFoodContext.js';
 
-// Cardápio: consulta organizada por categoria (produtos, adicionais, preços). Criar e editar categorias e itens reaproveita os
+// Cardápio: consulta organizada por categoria (produtos, adicionais, preços, agenda). Criar e editar categorias e itens reaproveita os
 // formulários travados da homologação (loja de teste, confirmação a cada operação), recolhidos aqui para não poluir a consulta.
 
 const VIEW_FILTERS = [['all', 'Todos'], ...VIEWS.filter(([id]) => id !== 'all')];
@@ -17,6 +18,8 @@ export function IFoodMenuPage() {
   const [category, setCategory] = useState('');
   const [view, setView] = useState('all');
   useEffect(() => { ensureCatalog(); }, [ensureCatalog]);
+  // Agenda de disponibilidade do produto (detalhes do produto): estado local desta página; o servidor aplica as travas e confere o resultado.
+  const schedule = useScheduleEditor({ merchantId, catalogId: ws.catalogId, canWrite: ws.guard?.canWrite, reload: () => ws.loadCatalog(ws.catalogId, false) });
 
   const items = snapshot?.items || [];
   const categories = useMemo(() => categoryChoices(snapshot), [snapshot]);
@@ -42,6 +45,7 @@ export function IFoodMenuPage() {
           </div>
         </header>
         {snapshot.warnings?.length > 0 && <div className="av2-banner" role="status">{snapshot.warnings.join(' · ')}</div>}
+        <ScheduleResultCard editor={schedule} showTechnical={ws.canSeeTechnical} />
         <div className="access-toolbar ifo-toolbar">
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Pesquisar produto ou categoria…" aria-label="Pesquisar" />
           <select className="ifo-select" value={activeCategory} onChange={(event) => setCategory(event.target.value)} aria-label="Categoria">
@@ -52,8 +56,9 @@ export function IFoodMenuPage() {
             {VIEW_FILTERS.map(([id, label]) => <option key={id} value={id}>{label} ({counts[id]})</option>)}
           </select>
         </div>
-        <MenuByCategory groups={groups} showTechnical={ws.canSeeTechnical} />
-        <p className="ifo-muted">Para pausar ou reativar um produto, use a página Disponibilidade.</p>
+        <MenuByCategory groups={groups} showTechnical={ws.canSeeTechnical} schedule={schedule} />
+        <ScheduleConfirm editor={schedule} merchantName={selected?.name} />
+        <p className="ifo-muted">Para pausar ou reativar um produto, use a página Disponibilidade. A agenda (turnos por dia da semana) fica em «Agenda», nos detalhes de cada produto.</p>
       </section>
 
       {ws.status?.configured && ws.catalogs && (
