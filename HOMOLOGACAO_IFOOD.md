@@ -44,7 +44,7 @@ Auditoria: eventos `ifood_write_audit` (início/fim/negado, sem corpo) no log do
 
 ## 3. Como usar a interface
 
-A antiga aba única "API iFood" foi dividida em cinco páginas administrativas (menu lateral, prefixo **iFood ·**), todas compartilhando a mesma unidade selecionada e o mesmo catálogo lido:
+A antiga aba única "API iFood" foi dividida em cinco páginas administrativas (menu lateral: **Cardápio**, **Disponibilidade** e **Gestão da Loja** no grupo *Gestão iFood (API)*; **Integrações** e **Homologação iFood** no grupo *Administração*), todas compartilhando a mesma unidade selecionada e o mesmo catálogo lido:
 
 | Página | Para quê | O que traz |
 |---|---|---|

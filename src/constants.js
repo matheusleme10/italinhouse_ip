@@ -21,18 +21,18 @@ export const PAL = [
 ];
 
 export const ADMIN_TABS = [
-  { id: 'network', label: 'Geral da Rede', icon: 'network' },
+  { id: 'network', label: 'Dashboard', icon: 'network' },
   { id: 'franch', label: 'Franquias',  icon: 'store'  },
-  { id: 'items',  label: 'Itens',      icon: 'item'   },
+  { id: 'items',  label: 'Itens Pausados', icon: 'item' },
   { id: 'cats',   label: 'Categorias', icon: 'cat'    },
   { id: 'rank',   label: 'Ranking',    icon: 'trophy' },
   { id: 'forneria', label: 'Forneria', icon: 'bakery' },
   { id: 'revenue', label: 'Potencial', icon: 'money' },
   { id: 'alerts', label: 'Central de Alertas', icon: 'fire' },
-  { id: 'access', label: 'Gestão', icon: 'access' },
+  { id: 'access', label: 'Logs de Acesso e Auditoria', icon: 'access' },
   { id: 'notify', label: 'Avisos',     icon: 'alert'  },
   { id: 'update', label: 'Atualizar Dados', icon: 'upload' },
-  ...IFOOD_PAGES.map(({ id, label, icon }) => ({ id, label: `iFood · ${label}`, icon })),
+  ...IFOOD_PAGES.map(({ id, label, icon }) => ({ id, label, icon })),
 ];
 
 export const FRANCHISE_TABS = [

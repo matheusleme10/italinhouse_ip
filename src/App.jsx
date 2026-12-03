@@ -30,6 +30,8 @@ import { FranchiseFeedbackPage } from './pages/FranchiseFeedbackPage.jsx';
 import { AlertsPage } from './pages/AlertsPage.jsx';
 import { FranchiseAlertsPage } from './pages/FranchiseAlertsPage.jsx';
 import { brandById, identifyBrand } from './utils/brands.js';
+import { brandThemeVars } from './config/brand-themes.js';
+import { tabEnabled } from './config/features.js';
 import { decodeCatalogCube } from './utils/pivot-cache.js';
 import { isSameStore, resolveStoreSelection } from './utils/stores.js';
 import { applyPriceDrafts, emptyDrafts, withPriceDraft } from './utils/price-drafts.js';
@@ -621,8 +623,8 @@ export function App() {
   const lastLoadShift = latestFullLoad?.shift || defaultShift;
 
   return (
-    <div className="app-shell has-sidebar" style={activeBrand ? { '--portal-accent': activeBrand.color, '--portal-accent-soft': activeBrand.soft } : undefined}>
-      <PortalHeader tab={tab} onTabChange={setTab} all={pageRows} lastDate={lastLoadDate}
+    <div className="app-shell has-sidebar" style={brandThemeVars(activeBrand)}>
+      <PortalHeader tab={tab} onTabChange={setTab} all={pageRows} lastDate={lastLoadDate} brand={activeBrand}
         shift={lastLoadShift} syncing={syncing} context={context} role={auth.role}
         roleLabel={auth.v2 ? ROLE_LABELS[v2Me?.user?.role] : undefined}
         extraTabs={auth.v2 && v2Me?.canManageUsers ? [{ id: 'users', label: 'Usuários e Acessos', icon: 'access' }] : []}
@@ -678,7 +680,7 @@ export function App() {
             onCreateIgnore={isAdmin ? alertIgnores.create : undefined} />}
           {tab === 'rank' && <RankPage today={isAdmin ? networkRows : rankingRows} periodFrom={effectiveFrom} periodTo={effectiveTo}
             showFinancials={isAdmin} selectedStore={isAdmin ? '' : context?.store} />}
-          {tab === 'forneria' && <ForneriaPage rows={exactSnapshotDates.length ? draftedDetailRows : draftedProductRows}
+          {tab === 'forneria' && tabEnabled('forneria') && <ForneriaPage rows={exactSnapshotDates.length ? draftedDetailRows : draftedProductRows}
             summaryRows={!metadata.catalogCube?.records?.length && effectiveShift === 'Almoço' ? forneriaSummaries : []}
             showFinancials={isAdmin} />}
           {tab === 'revenue' && (isAdmin
