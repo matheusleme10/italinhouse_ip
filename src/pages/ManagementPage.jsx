@@ -130,9 +130,11 @@ export function ManagementPage({ alertIgnores }) {
   return (
     <section className="management-page">
       <header className="page-hero">
-        <span className="eyebrow">GESTÃO DO PORTAL</span>
-        <h1>Gestão</h1>
-        <p>Permissões de e-mail, auditoria de acessos, opinião dos franqueados e exclusões de monitoramento em um só lugar.</p>
+        <div>
+          <span className="eyebrow">ADMINISTRAÇÃO DO PORTAL</span>
+          <h1>Logs de Acesso e Auditoria</h1>
+          <p>Permissões de e-mail, auditoria de acessos, opinião dos franqueados e exclusões de monitoramento em um só lugar.</p>
+        </div>
       </header>
       <nav className="management-tabs">
         {sections.map(([id, label]) => (

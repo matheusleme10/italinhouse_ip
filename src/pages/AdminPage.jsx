@@ -4,6 +4,7 @@ import { C } from '../constants.js';
 import { Card } from '../components/ui/Card.jsx';
 import { Kpi } from '../components/ui/Kpi.jsx';
 import { Ic } from '../components/ui/Icon.jsx';
+import { PageHeader } from '../components/ui/PageHeader.jsx';
 import { sha256 } from '../utils/security.js';
 import { parseCSV, parseXLSX, priceKey } from '../utils/parser.js';
 import { parsePivotCatalog } from '../utils/pivot-cache.js';
@@ -89,34 +90,17 @@ function FeedbackSheetLink() {
       ) : (
         <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap' }}>
           <input
+            className="ui-input"
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             placeholder="https://docs.google.com/spreadsheets/d/.../export?format=csv&gid=..."
-            style={{
-              flex: 1,
-              minWidth: 260,
-              padding: '11px 13px',
-              borderRadius: 10,
-              border: `1px solid ${C.border}`,
-              fontFamily: 'inherit',
-              fontSize: 12,
-            }}
+            style={{ flex: 1, minWidth: 260 }}
           />
           <button
             type="button"
+            className="ui-btn ui-btn-primary"
             onClick={save}
             disabled={saving}
-            style={{
-              padding: '11px 16px',
-              borderRadius: 10,
-              background: C.red,
-              color: '#fff',
-              border: 0,
-              fontWeight: 700,
-              fontSize: 13,
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-            }}
           >
             {saving ? 'Salvando…' : 'Salvar link'}
           </button>
@@ -445,14 +429,22 @@ export function AdminPage({ all, onUpdate, correctHash, onClear, initialAuth = f
     .reduce((s, r) => s + r.precoNum, 0);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="network-page">
+      <PageHeader
+        eyebrow="ADMINISTRAÇÃO DE DADOS"
+        title="Atualizar Dados"
+        description="Importe planilhas CSV ou XLSX para atualizar a base na nuvem, configure a planilha de feedbacks ou exporte o painel."
+      />
       <Card>
-        <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Ic n="upload" s={16} c={C.red} /> Importar Dados
+        <div className="ui-card-header">
+          <h2 className="ui-card-title">
+            <Ic n="upload" s={15} c={C.red} /> Importar Dados
+          </h2>
         </div>
         {/* label envolve o input — funciona em todos os browsers mobile sem .click() */}
         <label
           htmlFor="file-upload-input"
+          className={`admin-dropzone${drag ? ' is-drag' : ''}`}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
           onDragLeave={() => setDrag(false)}
           onDrop={(e) => {
@@ -460,23 +452,12 @@ export function AdminPage({ all, onUpdate, correctHash, onClear, initialAuth = f
             setDrag(false);
             handleFile(e.dataTransfer.files[0]);
           }}
-          style={{
-            display: 'block',
-            border: `2px dashed ${drag ? C.red : C.border}`,
-            borderRadius: 14,
-            padding: '36px 20px',
-            textAlign: 'center',
-            cursor: 'pointer',
-            background: drag ? C.redL : C.bg,
-            transition: 'all .15s',
-            marginBottom: 12,
-          }}
         >
-          <Ic n="upload" s={28} c={drag ? C.red : C.muted} />
-          <div style={{ marginTop: 9, fontWeight: 600, color: C.text }}>
-            {loading ? 'Processando...' : fname || 'Toque ou arraste para selecionar'}
+          <Ic n="upload" s={26} c={drag ? 'var(--portal-accent)' : C.muted} />
+          <div style={{ fontWeight: 600, color: C.text, fontSize: 14 }}>
+            {loading ? 'Processando...' : fname || 'Clique ou arraste um arquivo para selecionar'}
           </div>
-          <div style={{ fontSize: 12, color: C.muted, marginTop: 3 }}>
+          <div style={{ fontSize: 12, color: C.muted }}>
             CSV ou XLSX · máx. 200MB
           </div>
           {/* Input visível mas invisível — mais compatível com iOS/Android */}
@@ -624,157 +605,62 @@ export function AdminPage({ all, onUpdate, correctHash, onClear, initialAuth = f
       </Card>
 
       <Card>
-        <div
-          style={{
-            fontWeight: 700,
-            fontSize: 14,
-            marginBottom: 11,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-          }}
-        >
-          <Ic n="dash" s={15} c={C.red} /> Base Atual
+        <div className="ui-card-header">
+          <h2 className="ui-card-title">
+            <Ic n="dash" s={15} c={C.red} /> Base Atual
+          </h2>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 9 }}>
-          {[
-            ['Registros', all.length, C.blue, C.blueL],
-            ['Último Dia', lastDate || '—', C.purple, C.purpleL],
-            ['Franquias', [...new Set(all.map((r) => r.loja))].length, C.amber, C.amberL],
-            ['Pausados', all.filter((r) => r.status === 'Pausado').length, C.red, C.redL],
-            ['Receita em Risco', brl(risco), C.orange, C.orangeL],
-          ].map(([l, v, c, bg]) => (
-            <div key={l} style={{ background: bg, borderRadius: 9, padding: '10px 13px' }}>
-              <div style={{ fontSize: String(v).length > 9 ? 13 : 18, fontWeight: 900, color: c }}>
-                {v}
-              </div>
-              <div style={{ fontSize: 10, color: C.muted, marginTop: 1 }}>{l}</div>
-            </div>
-          ))}
+        <div className="network-kpis">
+          <Kpi label="Registros" value={all.length.toLocaleString('pt-BR')} icon="item" accent={C.blue} accentBg={C.blueL} />
+          <Kpi label="Último Dia" value={lastDate || '—'} icon="calendar" accent={C.purple} accentBg={C.purpleL} small />
+          <Kpi label="Franquias" value={[...new Set(all.map((r) => r.loja))].length} icon="store" accent={C.amber} accentBg={C.amberL} />
+          <Kpi label="Pausados" value={all.filter((r) => r.status === 'Pausado').length.toLocaleString('pt-BR')} icon="pause" accent={C.red} accentBg={C.redL} />
+          <Kpi label="Receita em Risco" value={brl(risco)} icon="money" accent={C.orange} accentBg={C.orangeL} small />
         </div>
       </Card>
 
       <FeedbackSheetLink />
 
       <Card>
-        <div
-          style={{
-            fontWeight: 700,
-            fontSize: 14,
-            marginBottom: 11,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-          }}
-        >
-          <Ic n="photo" s={15} c={C.red} /> Exportar
+        <div className="ui-card-header">
+          <h2 className="ui-card-title">
+            <Ic n="photo" s={15} c={C.red} /> Exportar
+          </h2>
         </div>
-        <button
-          onClick={exportPNG}
-          style={{
-            padding: '10px 20px',
-            borderRadius: 10,
-            background: C.red,
-            color: 'white',
-            border: 'none',
-            fontWeight: 700,
-            fontSize: 13,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 7,
-          }}
-        >
-          <Ic n="dl" s={13} c="white" /> Exportar Dashboard como PNG
+        <button type="button" className="ui-btn ui-btn-primary" onClick={exportPNG}>
+          <Ic n="dl" s={14} c="currentColor" /> Exportar Dashboard como PNG
         </button>
       </Card>
 
-      <Card
-        style={{
-          border: `1px solid ${confirmClear ? C.redM : C.border}`,
-        }}
-      >
-        <div
-          style={{
-            fontWeight: 700,
-            fontSize: 14,
-            marginBottom: 6,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-          }}
-        >
-          <Ic n="close" s={15} c={C.red} /> Limpar Histórico
+      <Card style={{ borderColor: confirmClear ? C.redM : undefined }}>
+        <div className="ui-card-header" style={{ marginBottom: 6 }}>
+          <h2 className="ui-card-title">
+            <Ic n="close" s={15} c={C.red} /> Limpar Histórico
+          </h2>
         </div>
-        <div style={{ fontSize: 12, color: C.muted, marginBottom: 12 }}>
+        <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 12 }}>
           Remove todos os dados carregados do armazenamento local. O dashboard voltará ao estado vazio.
         </div>
         {!confirmClear ? (
           <button
+            type="button"
+            className="ui-btn ui-btn-danger"
             onClick={() => setConfirmClear(true)}
             disabled={all.length === 0}
-            style={{
-              padding: '10px 20px',
-              borderRadius: 10,
-              background: all.length === 0 ? C.bg : C.redL,
-              color: all.length === 0 ? C.muted : C.red,
-              border: `1px solid ${all.length === 0 ? C.border : C.redM}`,
-              fontWeight: 700,
-              fontSize: 13,
-              cursor: all.length === 0 ? 'not-allowed' : 'pointer',
-              fontFamily: 'inherit',
-            }}
           >
             {all.length === 0 ? 'Sem dados para limpar' : 'Limpar Histórico'}
           </button>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div
-              style={{
-                padding: '10px 14px',
-                background: C.redL,
-                borderRadius: 10,
-                border: `1px solid ${C.redM}`,
-                fontSize: 13,
-                color: C.red,
-                fontWeight: 600,
-              }}
-            >
-              ⚠ Tem certeza? Esta ação não pode ser desfeita. Todos os dados serão apagados.
+            <div className="ui-alert ui-alert-danger">
+              <Ic n="alert" s={15} c="currentColor" />
+              <span>Tem certeza? Esta ação não pode ser desfeita. Todos os dados serão apagados.</span>
             </div>
             <div style={{ display: 'flex', gap: 9 }}>
-              <button
-                onClick={doClear}
-                style={{
-                  flex: 1,
-                  padding: '10px',
-                  borderRadius: 10,
-                  background: C.red,
-                  color: 'white',
-                  border: 'none',
-                  fontWeight: 700,
-                  fontSize: 13,
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                }}
-              >
+              <button type="button" className="ui-btn ui-btn-primary" style={{ flex: 1 }} onClick={doClear}>
                 Sim, apagar tudo
               </button>
-              <button
-                onClick={() => setConfirmClear(false)}
-                style={{
-                  padding: '10px 16px',
-                  borderRadius: 10,
-                  background: C.bg,
-                  color: C.muted,
-                  border: `1px solid ${C.border}`,
-                  fontWeight: 700,
-                  fontSize: 13,
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                }}
-              >
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setConfirmClear(false)}>
                 Cancelar
               </button>
             </div>
