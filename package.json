@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.2.0",
+    "playwright-core": "1.65.2",
     "vite": "^5.0.0"
   }
 }

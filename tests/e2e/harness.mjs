@@ -5,7 +5,8 @@
 //   E2E_PYTHON  executável do Python (padrão: python no Windows, python3 nos demais)
 //   E2E_DIST    pasta do build do frontend (padrão: gera um build novo em uma pasta temporária, sem tocar em dist/)
 //   E2E_CHROME  caminho de um Chrome/Chromium/Edge (padrão: @sparticuz/chromium se existir; senão Chrome ou Edge instalados)
-//   E2E_TOOLS   pasta extra onde procurar playwright-core e @sparticuz/chromium
+//   E2E_TOOLS   pasta extra onde procurar @sparticuz/chromium (e playwright-core, se não estiver em node_modules). `playwright-core` NÃO é
+//               instalado à mão: está fixado (versão exata) em devDependencies e no package-lock.json — `npm ci` o instala.
 //   E2E_SHOTS   pasta das capturas de tela/evidências (padrão: tests/e2e/artifacts, ignorada pelo git)
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -85,7 +86,7 @@ export async function startStack() {
 
 export async function launchBrowser() {
   const core = tryRequire('playwright-core');
-  if (!core) throw new Error('playwright-core não encontrado. Rode: npm i --no-save playwright-core (e, sem Chrome/Edge instalado, @sparticuz/chromium).');
+  if (!core) throw new Error('playwright-core não encontrado. Ele é uma devDependency fixada em package.json/package-lock.json: rode `npm ci` (ou `npm install`) na raiz do projeto. Sem Chrome/Edge instalado, defina E2E_CHROME ou E2E_TOOLS (veja tests/e2e/README.md).');
   const { chromium } = core;
   if (process.env.E2E_CHROME) return chromium.launch({ executablePath: process.env.E2E_CHROME, headless: true });
   const sparticuz = tryRequire('@sparticuz/chromium');
